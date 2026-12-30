@@ -2,11 +2,12 @@
 // Quality-checks dashboard: runs the completeness linter and lists the gaps
 // (failing checks first) with the affected entities as click-through chips and a
 // fix hint; passing checks collapse into a compact green list.
-import { useState } from "react";
-import { t as tr } from "../domain/i18n";
+import { Fragment, useState } from "react";
+import { t as tr, tn } from "../domain/i18n";
 import type { EntityRecord, Study, Taxonomy } from "../domain/types";
 import { getType, recordTitle } from "../domain/taxonomy";
 import { lintStudy, sortChecks, type Severity } from "../domain/lint";
+import { scenarioCandidates } from "../domain/scenarios";
 import { EntityModal } from "./EntityModal";
 
 // Read through the lookup at CALL time, not built once at import: a table built when the
@@ -14,13 +15,21 @@ import { EntityModal } from "./EntityModal";
 const sevLabel = (s: Severity): string =>
   ({ high: tr("ui.checks.sev-high", "High"), medium: tr("ui.checks.sev-medium", "Medium"), low: tr("ui.checks.sev-low", "Low") })[s];
 
-export function CompletenessView({ tax, study }: { tax: Taxonomy; study: Study }) {
+export function CompletenessView({ tax, study, onCandidates }: {
+  tax: Taxonomy; study: Study;
+  /** Open the scenario candidates of a feared event. */
+  onCandidates: (fearedId: string) => void;
+}) {
   const [rec, setRec] = useState<EntityRecord | null>(null);
   const checks = sortChecks(lintStudy(tax, study));
   const failing = checks.filter((c) => c.affected.length > 0);
   const passing = checks.filter((c) => c.affected.length === 0);
   const counts: Record<Severity, number> = { high: 0, medium: 0, low: 0 };
   for (const c of failing) counts[c.severity]++;
+  // What the links already offer for a feared event no scenario uses.
+  const offered = new Map<string, number>();
+  if (failing.some((c) => c.id === "feared-unused"))
+    for (const c of scenarioCandidates(tax, study)) offered.set(c.feared.id, (offered.get(c.feared.id) ?? 0) + 1);
   const totalIssues = failing.reduce((n, c) => n + c.affected.length, 0);
 
   return (
@@ -48,7 +57,13 @@ export function CompletenessView({ tax, study }: { tax: Taxonomy; study: Study }
             <div className="lint-chips">
               {c.affected.map((e) => {
                 const t = getType(tax, e.type);
-                return <button key={e.id} type="button" className="chip link" onClick={() => setRec(e)}>{t ? recordTitle(t, e) : e.type}</button>;
+                const n = c.id === "feared-unused" ? offered.get(e.id) : undefined;
+                return (
+                  <Fragment key={e.id}>
+                    <button type="button" className="chip link" onClick={() => setRec(e)}>{t ? recordTitle(t, e) : e.type}</button>
+                    {n && <button type="button" className="btn ghost sm lint-cand" onClick={() => onCandidates(e.id)}>{tn("ui.checks.candidates", n, "{0} candidate →", "{0} candidates →")}</button>}
+                  </Fragment>
+                );
               })}
             </div>
           </div>

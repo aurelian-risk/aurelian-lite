@@ -4,7 +4,7 @@
 import { createPortal } from "react-dom";
 import { t as tr, tn } from "../domain/i18n";
 import type { ChangeEntry, EntityRecord, FieldValue, Study, Taxonomy } from "../domain/types";
-import { getType, recordTitle, scaleLabel } from "../domain/taxonomy";
+import { getType, optionLabels, recordTitle, scaleLabel } from "../domain/taxonomy";
 import { entryOf, verifyLog } from "../domain/audit";
 import { Icon, Overlay } from "./ui";
 
@@ -16,6 +16,7 @@ function fmtVal(tax: Taxonomy, study: Study, e: EntityRecord, key: string, v: Fi
     const r = study.entities.find((x) => x.id === v), t = r && getType(tax, r.type);
     return r && t ? recordTitle(t, r) : "—";
   }
+  if (f?.type === "multienum") return optionLabels(f, v) || "—";
   if (Array.isArray(v)) return `${tn("ui.changehistory.links", v.length, "{0} link", "{0} links")}`;
   return String(v).length > 44 ? String(v).slice(0, 44) + "…" : String(v);
 }

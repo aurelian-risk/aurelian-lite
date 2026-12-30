@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0 · Copyright (c) Aurelian-Risk
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { t as tr } from "../domain/i18n";
 import { groupDescription, groupLabel, groupShort } from "../domain/taxonomy";
+import { ecosystemType } from "../domain/ecosystem";
+import { strategicModel } from "../domain/scenarios";
+import { ScenarioGroups } from "./ScenarioGroups";
+import { ThreatMap } from "./ThreatMap";
 import type { Study, Taxonomy } from "../domain/types";
 import { useActiveStudy, useStore } from "../domain/store";
 import { workshopMarkdown, reportMarkdown, reportHtml, openReportHtml, downloadText, copyText } from "../domain/clipboard";
@@ -89,6 +93,10 @@ export function StudyView({ onBack }: { onBack: () => void }) {
   // The record a search hit asked for. The tab switch mounts the sections fresh, so the
   // target is state here rather than an event: a section that mounts later still reads it.
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  // The feared event the scenario panel is narrowed to; a finding on the checks tab sets it.
+  const [feared, setFeared] = useState("");
+  const [toScenarios, setToScenarios] = useState(false);
+  const jumped = useCallback(() => setToScenarios(false), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearching(true); }
@@ -168,7 +176,10 @@ export function StudyView({ onBack }: { onBack: () => void }) {
         {tab === "graph" ? (
           <GraphView tax={tax} study={study} />
         ) : tab === "checks" ? (
-          <CompletenessView tax={tax} study={study} />
+          <CompletenessView tax={tax} study={study} onCandidates={(id) => {
+            const group = strategicModel(tax)?.scenario.group;
+            if (group) { setFeared(id); setToScenarios(true); setTab(group); }
+          }} />
         ) : tab === "canvas" ? (
           <CanvasView tax={tax} study={study} />
         ) : activeGroup ? (
@@ -189,6 +200,9 @@ export function StudyView({ onBack }: { onBack: () => void }) {
                 && t.fields.filter((f) => f.type === "scale").length >= 2);
               return mt ? <RiskMatrix tax={tax} study={study} type={mt} color={activeGroup.color} /> : null;
             })()}
+            {strategicModel(tax)?.scenario.group === activeGroup.key && <ScenarioGroups tax={tax} study={study} color={activeGroup.color}
+              feared={feared} onFeared={setFeared} jump={toScenarios} onJumped={jumped} />}
+            {ecosystemType(tax)?.group === activeGroup.key && <ThreatMap tax={tax} study={study} color={activeGroup.color} />}
             {/* The measure workshop: coverage overview (ring + tactic heatmap), the
                 parameters that decide what those measures are worth, and the per-step
                 assignment — all ABOVE the tables. */}

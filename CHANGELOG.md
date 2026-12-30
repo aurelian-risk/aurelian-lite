@@ -5,6 +5,61 @@ All notable changes to Aurelian Lite are documented here. The format is based on
 [Semantic Versioning](https://semver.org/). Each released version is also published as a
 downloadable single-file build under [Releases](https://github.com/aurelian-risk/aurelian-lite/releases).
 
+## [1.6.0] — 2026-12-30
+
+Workshop 3 as EBIOS RM describes it, and ratings nobody gave no longer shown as given.
+Taxonomy schema 9; earlier studies are read and upgraded in place, every new field is
+optional.
+
+### Added
+- **The pair on the strategic scenario.** *Pursues* names the target objective the scenario
+  serves. The form offers the objectives of the chosen risk source; choosing one without a
+  source sets the source. A check reports an objective that belongs to another source.
+- **Ecosystem threat map.** Four ratings per stakeholder - dependency, penetration, cyber
+  maturity, trust - give the threat level (dependency × penetration) / (maturity × trust)
+  and its zone, in the table, the detail panel, the map and the report. The zones begin at
+  2.5 and 1 and are set per study beside sector and size. No level without all four ratings.
+- **Scenario candidates.** Where a target objective, a feared event and a stakeholder's
+  access meet at one business asset, the path is offered and adopted with one press. A check
+  names the scenarios that do not follow from workshops 1–3, the tab says why. The list
+  can be narrowed to one feared event, and the check on unused feared events opens the
+  candidates of each.
+- **Security need** of a business asset: any of confidentiality, integrity, availability and
+  traceability. A check compares it with the impact of the asset's feared events. The field
+  type behind it, several options of one list, is available in the taxonomy editor.
+- **A reason for being out of scope**: deferred, rejected or not applicable, beside the
+  switch, in the table filter and in the report.
+
+### Changed
+- Strategic scenarios that share a pair and a feared event stand together, in the tab and in
+  the report: one scenario of the method, one attack path per record.
+- The risk source's category and its check say that a supply chain is a path, modelled as a
+  stakeholder, and that the category belongs to the actor behind it.
+
+### Fixed
+- **A scale nobody has rated reads as a dash**, in the tables, the detail panel, the asset
+  heat map and the report, instead of as its lowest step. A risk without both ratings is
+  listed below the risk matrix instead of standing in its lowest corner.
+- **The form of a new record recorded ratings nobody gave**: every scale started at its
+  second step and was saved with it. New records start unrated. Values recorded that way
+  cannot be told from chosen ones and are left as they are: records created by hand in
+  earlier versions need looking through. A new measure left unrated counts
+  as very strong and fully rolled out, as an unrated measure always has.
+- **The form of a new record picked options nobody chose**: every list started at its first
+  entry and was saved with it. New records start with a dash; the scope switch still starts
+  in scope. A new measure without a type counts as preventive, one without a status as
+  implemented, as such measures always have.
+- **OSCAL catalogs are read by label.** Where a publisher identifies controls and groups by
+  UUID and carries the readable identifier in a `label` property, reference and category take
+  the label; the id is kept as a property. Requirements imported from such a catalog earlier
+  keep the old identifier until the catalog is imported again; the import then offers the
+  readable ones, and each change is logged as a system update.
+- Importing a study without a change log wrote entries without a date. Its records are
+  entered as imported.
+- The import preview says that a file carries no change log, instead of reporting one that
+  does not hold up.
+- `catalogs/README.md` describes the current import path and formats.
+
 ## [1.5.1] — 2026-09-20
 
 ### Changed

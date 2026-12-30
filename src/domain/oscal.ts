@@ -73,9 +73,23 @@ const flatten = (props: OscalProp[] | undefined, into: Record<string, string>) =
   }
 };
 
+/** The identifier a publisher wants cited. OSCAL's `id` only has to be unique: the BSI
+ *  publishes UUIDs there and NIST lower-case slugs, and both put the readable form -
+ *  "KONF.2.9", "AC-1" - in a `label` property. NIST carries a second, zero-padded label
+ *  under a class of its own, so the unclassed one is taken first. */
+const labelOf = (props: OscalProp[] | undefined): string | undefined => {
+  const labels = (props ?? []).filter((p) => p.name === "label" && String(p.value ?? "").trim());
+  const one = labels.find((p) => !p.class) ?? labels[0];
+  return one ? String(one.value).trim() : undefined;
+};
+
 function readControl(c: OscalControl, path: string[], out: FrameworkItem[]): void {
   const props: Record<string, string> = {};
   flatten(c.props, props);
+  // The machine identifier stays available: component definitions, mappings and links
+  // refer to a control by it.
+  const ref = labelOf(c.props) ?? c.id;
+  if (c.id && c.id !== ref) props.id = c.id;
   const parts = c.parts ?? [];
   const statement = parts.find((p) => p.name === "statement");
   const guidance = parts.find((p) => p.name === "guidance");
@@ -95,8 +109,8 @@ function readControl(c: OscalControl, path: string[], out: FrameworkItem[]): voi
     .map((p) => `${p.id} = ${p.select?.choice?.join(" / ") ?? p.label ?? ""}`.trim());
 
   out.push({
-    ref_id: c.id,
-    title: resolveParams(c.title ?? c.id, c.params),
+    ref_id: ref,
+    title: resolveParams(c.title ?? ref, c.params),
     category: path[path.length - 1] ?? "",
     description: resolveParams([body, extra].filter(Boolean).join("\n\n"), c.params),
     section: path.join(" / "),
@@ -108,7 +122,7 @@ function readControl(c: OscalControl, path: string[], out: FrameworkItem[]): voi
 }
 
 function readGroup(g: OscalGroup, path: string[], out: FrameworkItem[]): void {
-  const label = [g.id, g.title].filter(Boolean).join(" ").trim();
+  const label = [labelOf(g.props) ?? g.id, g.title].filter(Boolean).join(" ").trim();
   const next = label ? [...path, label] : path;
   for (const c of g.controls ?? []) readControl(c, next, out);
   for (const sub of g.groups ?? []) readGroup(sub, next, out);

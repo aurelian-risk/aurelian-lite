@@ -14,6 +14,7 @@ export type FieldType =
   | "text"
   | "textarea"
   | "enum"
+  | "multienum" // several options of one vocabulary, stored as a list of them
   | "scale"
   | "number"
   | "boolean"
@@ -34,6 +35,9 @@ export interface FieldDef {
    *  state that is flipped often is one press away instead of an edit. The SECOND option is
    *  the engaged one and is shown as such. */
   toggle?: boolean;
+  /** Asked only while the record is set back, and dropped when it comes back into play: a
+   *  reason for being out of scope says nothing about a record that is in it. */
+  onlySetBack?: boolean;
   /** Fields that hold the record in play while they say anything, naming them on the
    *  toggle itself. A measure put on an attack step is in use by that very fact, so
    *  switching it back would leave the study saying two things at once: the switch is
@@ -183,6 +187,10 @@ export interface Study {
    *  race (docs/detection-time-race.md). One of calibration's READINESS; unset reads as
    *  "Plan on paper". */
   readiness?: string;
+  /** Threat level from which a stakeholder sits in the danger and in the control zone of
+   *  the ecosystem map. Free of a value = 2.5 and 1; see ecosystem.ts. */
+  threat_danger?: number;
+  threat_control?: number;
   /** The parameters the quantification runs on. Part of the study, so it is exported,
    *  imported and shared with it - no separate file and no separate mechanism.
    *  Absent = the defaults. */

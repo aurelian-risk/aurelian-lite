@@ -7,7 +7,7 @@ import { Fragment, useState } from "react";
 import { Sentence } from "./Sentence";
 import { t as tr } from "../domain/i18n";
 import type { EntityRecord, EntityTypeDef, Study, Taxonomy } from "../domain/types";
-import { fieldLabel, recordTitle, scaleLabel, scaleMax } from "../domain/taxonomy";
+import { fieldLabel, ratingOf, recordTitle, scaleLabel, scaleMax } from "../domain/taxonomy";
 import { residualPos } from "../domain/treatment";
 import { badColor } from "../domain/viz";
 import { DEFAULT_CALIBRATION } from "../domain/calibration";
@@ -39,7 +39,12 @@ export function RiskMatrix({ tax, study, type, color }: { tax: Taxonomy; study: 
   }
   const hasResidual = !!treatType && treatOf.size > 0;
 
-  const items = study.entities.filter((e) => e.type === type.key);
+  // A risk without both ratings has no place on the board. It used to be put in the lowest
+  // corner, which says "low and negligible" about something nobody has judged; it is listed
+  // below the grid instead, where it can be opened and rated.
+  const all = study.entities.filter((e) => e.type === type.key);
+  const items = all.filter((e) => ratingOf(e, xF) !== null && ratingOf(e, yF) !== null);
+  const unrated = all.filter((e) => !items.includes(e));
   const inherent = (e: EntityRecord) => ({ x: Number(e.values[xF.key]) || 1, y: Number(e.values[yF.key]) || 1 });
   const residual = (e: EntityRecord) => {
     const t = treatOf.get(e.id);
@@ -103,6 +108,12 @@ export function RiskMatrix({ tax, study, type, color }: { tax: Taxonomy; study: 
         <div />
         {xs.map((x) => <div key={x} className="rm-xlabel">{scaleLabel(xF, x)}</div>)}
       </div>
+      {unrated.length > 0 && (
+        <div className="multi rm-unrated" style={{ marginTop: 10 }}>
+          <span className="hint">{tr("ui.riskmatrix.not-rated", "Not rated, so not placed:")}</span>
+          {unrated.map((e) => <button key={e.id} className="rm-chip" style={{ width: "auto" }} onClick={() => setRec(e)}>{recordTitle(type, e)}</button>)}
+        </div>
+      )}
       {mode === "residual" && (
         <div className="hint" style={{ marginTop: 8 }}><Sentence k="ui.riskmatrix.residual-explained" parts={[
           <b>derived</b>,

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { t as tr } from "../domain/i18n";
 import { createPortal } from "react-dom";
 import type { EntityRecord, EntityTypeDef, FieldValue, Study, Taxonomy } from "../domain/types";
-import { emptyValues, fieldHelp, fieldLabel, fieldRelation, getType, recordTitle, refFields, typeLabel, validateRecord } from "../domain/taxonomy";
+import { emptyValues, fieldHelp, fieldLabel, fieldRelation, getType, isSetBackIn, recordTitle, refFields, typeLabel, validateRecord } from "../domain/taxonomy";
 import { stepFields, predecessorCandidates } from "../domain/killchain";
 import { useStore } from "../domain/store";
 import { getEditor, setEditor } from "../domain/audit";
@@ -87,7 +87,34 @@ export function EntityModal({ type, tax, study, record, onClose, onBack, backLab
     }
   }
 
-  const patch = (key: string, v: FieldValue) => setDraft((d) => ({ ...d, [key]: v }));
+  // A reference whose target belongs to something this record names as well: a scenario's
+  // objective belongs to a risk source, and the scenario names the source. Only the source's
+  // own objectives are offered then, choosing one names the source, and changing the source
+  // lets go of an objective that is not its.
+  const owned = type.fields.flatMap((f) => {
+    if (f.type !== "ref" || !f.refType) return [];
+    for (const back of getType(tax, f.refType)?.fields ?? []) {
+      const own = back.type === "ref" && back.required ? type.fields.find((g) => g !== f && g.type === "ref" && g.refType === back.refType) : undefined;
+      if (own) return [{ field: f.key, owner: own.key, back: back.key }];
+    }
+    return [];
+  });
+  const ownerOf = (id: FieldValue, back: string): FieldValue => study.entities.find((e) => e.id === id)?.values[back] ?? null;
+  const patch = (key: string, v: FieldValue) => setDraft((d) => {
+    const next = { ...d, [key]: v };
+    for (const o of owned) {
+      if (key === o.field && v && !next[o.owner]) next[o.owner] = ownerOf(v, o.back);
+      if (key === o.owner && next[o.field] && ownerOf(next[o.field], o.back) !== v) next[o.field] = null;
+    }
+    return next;
+  });
+  const optionsFor = (f: { key: string }) => {
+    const o = owned.find((x) => x.field === f.key), owner = o && draft[o.owner];
+    if (!o || !owner) return refOptions;
+    // One already set stays in the list even where it belongs elsewhere: an imported record
+    // should show its contradiction, not an empty field.
+    return (typeKey: string) => refOptions(typeKey).filter((x) => x.id === draft[f.key] || ownerOf(x.id, o.back) === owner);
+  };
 
   // B+ kill-chain predecessors: constrained, grouped candidate list (intra = earlier
   // steps of this scenario; cross = cascade from other scenarios; cycle-closing hidden).
@@ -124,10 +151,10 @@ export function EntityModal({ type, tax, study, record, onClose, onBack, backLab
 
         <div className="modal-lg-body">
           <div className="form-grid">
-            {type.fields.map((f) => (
+            {type.fields.filter((f) => !f.onlySetBack || isSetBackIn(type, { ...(record ?? { id: "", type: type.key, createdAt: "", updatedAt: "" }), values: draft })).map((f) => (
               <div className={"field" + (f.type === "textarea" || f.type === "multiref" ? " span2" : "")} key={f.key}>
                 <label>{fieldLabel(f, type)}{f.required && <span style={{ color: "var(--color-state-error)" }}> *</span>}</label>
-                <FieldInput field={f} type={type} value={draft[f.key] ?? null} onChange={(v) => patch(f.key, v)} refOptions={refOptions} siblings={draft} suggested={f.type === "ref" ? suggestedFor(f) : undefined} multirefOptions={sf && f.key === sf.predField.key ? predOptions() : undefined} />
+                <FieldInput field={f} type={type} value={draft[f.key] ?? null} onChange={(v) => patch(f.key, v)} refOptions={optionsFor(f)} siblings={draft} suggested={f.type === "ref" ? suggestedFor(f) : undefined} multirefOptions={sf && f.key === sf.predField.key ? predOptions() : undefined} />
                 {fieldHelp(f, type) && <span className="hint">{fieldHelp(f, type)}</span>}
               </div>
             ))}

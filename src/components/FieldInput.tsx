@@ -43,17 +43,37 @@ export function FieldInput({
       const foreign = !two && shown !== "" && !(field.options ?? []).includes(shown);
       return (
         <select value={shown} onChange={(e) => onChange(e.target.value)}>
-          {!field.required && !two && <option value="">—</option>}
+          {!two && (!field.required ? <option value="">—</option>
+            : shown === "" && <option value="" disabled>{tr("ui.field.select", "select …")}</option>)}
           {(field.options ?? []).map((o) => <option key={o} value={o}>{optionLabel(field, o, type)}</option>)}
           {foreign && <option value={shown}>{shown} ({tr("ui.field.not-in-list", "not in the list")})</option>}
         </select>
       );
     }
 
+    case "multienum": {
+      const picked = Array.isArray(value) ? (value as string[]) : [];
+      // In the vocabulary's order whatever the order of the clicks, so the same choice is
+      // the same value - and a stored option the vocabulary has dropped stays visible.
+      const options = [...(field.options ?? []), ...picked.filter((o) => !(field.options ?? []).includes(o))];
+      return (
+        <div className="multi">
+          {options.map((o) => {
+            const on = picked.includes(o);
+            return <button key={o} type="button" aria-pressed={on} className={"btn sm" + (on ? " primary" : "")}
+              onClick={() => onChange(options.filter((x) => (x === o ? !on : picked.includes(x))))}>{optionLabel(field, o, type)}</button>;
+          })}
+        </div>
+      );
+    }
+
     case "scale": {
       const max = scaleMax(field);
-      const v = typeof value === "number" ? value : 1;
-      return <ScaleInput value={v} max={max} onChange={onChange} label={scaleLabel(field, v, type)} />;
+      // No step is marked until one is picked, so the form cannot show a rating the record
+      // does not carry - and nothing is written for a scale nobody touched.
+      const v = typeof value === "number" ? value : null;
+      return <ScaleInput value={v} max={max} onChange={onChange}
+        label={v === null ? tr("ui.field.not-rated", "not rated") : scaleLabel(field, v, type)} />;
     }
 
     case "number":

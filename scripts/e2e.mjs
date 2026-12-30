@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { mkdirSync, readFileSync } from "node:fs";
 import { requireFreshBuild } from "./built.mjs";
+import { MANY_CANDIDATES, OUTSIDE_STUDY } from "./outside-study.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Refuses to run against a stale artefact - see built.mjs.
@@ -2461,6 +2462,137 @@ try {
     ok("...the adjusted name is what was written", (await p.locator("text=Vireo Syndicate (CTI)").count()) >= 1);
     // The second time: the same choices, so the same records.
     await run(false);
+    await ctx.close();
+  }
+
+  // ── A study written outside the app ────────────────────────────────────────────
+  // No log, no timestamps, ratings left open. Not rated must read as not rated - in the
+  // table, the detail panel, the matrix and the form - and a file without a log must not
+  // read like one whose log was tampered with.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const p = await ctx.newPage();
+    p.on("console", (m) => { if (m.type() === "error" && !benign(m.text())) errors.push(m.text()); });
+    p.on("pageerror", (e) => errors.push("pageerror: " + e.message));
+    await p.goto(file);
+    await p.waitForSelector("#root .app", { timeout: 10000 });
+    await p.getByText("Load sample study").click();
+    await p.waitForSelector(".ws-tabs", { timeout: 10000 });
+    await p.getByRole("button", { name: /Import \/ Export/ }).click();
+    await p.getByText("Import data…").click();
+    await p.locator(".modal-lg textarea").fill(OUTSIDE_STUDY);
+    await p.getByText("Preview pasted →").click();
+    await p.waitForSelector(".idiff-summary");
+    const said = await p.locator(".modal-lg").innerText();
+    ok("a file with no change log is said to have none, without a warning",
+      /carries no change log/.test(said) && !/does not hold up|not accounted for/.test(said) && (await p.locator(".modal-lg .guide.warn").count()) === 0);
+    await p.getByRole("button", { name: /Apply changes/ }).click();
+    await p.waitForTimeout(500);
+    await p.getByRole("button", { name: /← Studies/ }).click(); await p.waitForTimeout(300);
+    await p.locator("text=Fixture – Example Ltd payroll").first().click(); await p.waitForTimeout(400);
+    const tab = async (name) => { await p.locator(".ws-tab", { hasText: name }).first().click(); await p.waitForTimeout(400); };
+    const rowOf = (name) => p.locator("table.tbl tbody tr", { hasText: name }).first();
+    await tab("Assets");
+    ok("an unrated scale is a dash in the table, a rated one its rung",
+      /—/.test(await rowOf("Payroll data").innerText()) && !/\blow\b/.test(await rowOf("Payroll data").innerText()) && /high/.test(await rowOf("Payroll run").innerText()));
+    await rowOf("Payroll data").click(); await p.waitForTimeout(300);
+    ok("...and in the detail panel", /—/.test(await p.locator(".d-scale-row").first().innerText()));
+    await p.locator(".detail-row .btn", { hasText: "Edit" }).first().click(); await p.waitForSelector(".modal-lg .form-grid");
+    const crit = p.locator(".modal-lg .field", { hasText: "Criticality" });
+    ok("the form marks no step of an unrated scale", (await crit.locator(".btn.primary").count()) === 0 && /not rated/.test(await crit.innerText()));
+    await p.locator(".modal-lg-foot .btn.primary", { hasText: "Save" }).click(); await p.waitForTimeout(300);
+    ok("saving it untouched leaves it unrated", !/\blow\b/.test(await rowOf("Payroll data").innerText()));
+    await tab("Strategic");
+    ok("a risk without both ratings is listed below the matrix, not placed in its lowest corner",
+      (await p.locator(".rm-unrated .rm-chip").count()) === 2 && (await p.locator(".rm-cell .rm-chip").count()) === 0);
+    await p.screenshot({ path: `${shots}/Unrated.png`, fullPage: true });
+
+    // Workshop 3 on the same study: one scenario follows from the links, one does not, and
+    // the path the links support but nobody wrote is offered and adopted.
+    const scen = p.locator(".scen-groups");
+    ok("the scenarios say whether they follow from workshops 1-3",
+      /follows from workshops/.test(await scen.locator("button.scen-path", { hasText: "Data theft via the cloud provider" }).innerText())
+      && /does not follow:.*no access/.test(await scen.locator("button.scen-path", { hasText: "Ransomware via the mail service" }).innerText()));
+    ok("one candidate is offered", (await scen.locator(".scen-path.cand").count()) === 1);
+    await scen.getByRole("button", { name: /Adopt/ }).click(); await p.waitForTimeout(400);
+    ok("adopting it writes a scenario with its references, and offers it no more", (await scen.locator(".scen-path.cand").count()) === 0
+      && (await rowOf("Payroll run fails via Cloud provider").count()) === 1);
+    // The pair: only the source's own objectives, and the record keeps the choice.
+    await scen.locator("button.scen-path", { hasText: "Ransomware via the mail service" }).click(); await p.waitForSelector(".modal-lg .form-grid");
+    const obj = p.locator(".modal-lg .field", { hasText: "Pursues" }).locator("select").first();
+    ok("the form offers the source's own objectives", (await obj.locator("option").allInnerTexts()).join("|") === "(none)|Extort a ransom|Sell stolen data");
+    await obj.selectOption({ label: "Extort a ransom" });
+    await p.locator(".modal-lg-foot .btn.primary", { hasText: "Save" }).click(); await p.waitForTimeout(400);
+    const shared = scen.locator(".scen-group", { hasText: "Extort a ransom" });
+    ok("two paths of one pair and feared event stand together", (await shared.count()) === 1 && (await shared.locator("button.scen-path").count()) === 2);
+    // The map: nothing until a stakeholder has all four ratings.
+    ok("no stakeholder is placed without its ratings", (await p.locator(".tm-point").count()) === 0 && (await p.locator(".tm-list .chip").count()) === 2);
+    await p.locator(".tm-list .chip", { hasText: "Cloud provider" }).click(); await p.waitForSelector(".modal-lg .form-grid");
+    for (const [name, n] of [["Dependency", 4], ["Penetration", 4], ["Cyber maturity", 2], ["Trust", 2]])
+      await p.locator(".modal-lg .field", { has: p.locator("label", { hasText: new RegExp(`^${name}$`) }) }).getByRole("button", { name: String(n), exact: true }).click();
+    await p.locator(".modal-lg-foot .btn.primary", { hasText: "Save" }).click(); await p.waitForTimeout(400);
+    ok("four ratings place it: 4×4 over 2×2 is 4, in the danger zone", (await p.locator(".tm-point").count()) === 1
+      && /4 · danger zone/.test(await p.locator(".tm-row").innerText()) && /4 · danger zone/.test(await rowOf("Cloud provider").innerText()));
+    await p.screenshot({ path: `${shots}/Workshop3.png`, fullPage: true });
+    // Out of scope, with a reason that can be filtered by.
+    const late = rowOf("Payroll run fails via Cloud provider");
+    await late.locator(".cell-toggle").click(); await p.waitForTimeout(300);
+    const ask = p.locator(".scope-dlg"); if (await ask.count()) await ask.locator(".btn.danger").click();
+    await p.waitForTimeout(300);
+    await late.locator(".name").click(); await p.locator(".detail-row .btn", { hasText: "Edit" }).first().click(); await p.waitForSelector(".modal-lg .form-grid");
+    await p.locator(".modal-lg .field", { hasText: "Reason out of scope" }).locator("select").selectOption("deferred");
+    await p.locator(".modal-lg-foot .btn.primary", { hasText: "Save" }).click(); await p.waitForTimeout(400);
+    ok("a reason stands beside the switch of a record out of scope", /out of scope\s+deferred/.test(await late.innerText()));
+    ok("...and the table can be filtered by it", (await p.locator(".panel", { hasText: "Strategic Scenarios" }).getByRole("button", { name: /Reason out of scope/ }).count()) > 0);
+    await late.locator(".cell-toggle").click(); await p.waitForTimeout(400);
+    ok("...back in scope it is gone", !/deferred/.test(await late.innerText()));
+    // Both themes.
+    await tab("Assets");
+    ok("the zones' thresholds stand beside sector and size", (await p.locator(".threat-pick").count()) === 2);
+    await p.locator(".threat-pick").first().fill("5"); await p.locator(".threat-pick").first().blur(); await p.waitForTimeout(300);
+    await tab("Strategic");
+    ok("a threshold moves the zone", /4 · control zone/.test(await p.locator(".tm-row").innerText()));
+
+    // A study with more groups of candidates than the panel shows at first: the count says
+    // how many are listed, every one can be reached, and a finding leads to its own.
+    await p.getByRole("button", { name: /Import \/ Export/ }).click();
+    await p.getByText("Import data…").click();
+    await p.locator(".modal-lg textarea").fill(MANY_CANDIDATES);
+    await p.getByText("Preview pasted →").click();
+    await p.waitForSelector(".idiff-summary");
+    await p.getByRole("button", { name: /Apply changes/ }).click(); await p.waitForTimeout(500);
+    await p.getByRole("button", { name: /← Studies/ }).click(); await p.waitForTimeout(300);
+    await p.locator("text=Fixture – many candidates").first().click(); await p.waitForTimeout(400);
+    await tab("Strategic");
+    const cands = scen.locator(".scen-path.cand");
+    ok("a folded list says how many of the candidates it shows", (await cands.count()) === 4 && /4 of 7 candidates shown/.test(await scen.locator(".panel-head").innerText()));
+    await scen.locator(".panel-head .scen-more").click();
+    ok("...and unfolds to all of them", (await cands.count()) === 7 && /\b7 candidates/.test(await scen.locator(".panel-head").innerText()));
+    await scen.locator(".panel-head .scen-more").click();
+    await scen.locator(".scen-feared").selectOption({ label: "Event 7 (1)" });
+    ok("narrowed to a feared event it lists that event's candidates", (await cands.count()) === 1 && /Event 7/.test(await scen.locator(".scen-group").innerText()));
+    await scen.locator(".scen-feared").selectOption({ label: "Event without a path (0)" });
+    ok("...and says why there is none", (await cands.count()) === 0 && /No candidate: no target objective/.test(await scen.innerText()));
+    await tab("Checks");
+    const unused = p.locator(".lint-card", { hasText: "Feared events not linked" });
+    ok("the check on unused feared events counts the candidates of each", (await unused.locator(".lint-cand").count()) === 7);
+    await unused.locator(".lint-cand").nth(5).click(); await p.waitForTimeout(500);
+    ok("...and opens them", (await cands.count()) === 1 && /Event 6/.test(await scen.locator(".scen-group").innerText())
+      && await scen.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= document.querySelector(".topbar").getBoundingClientRect().bottom && r.top < innerHeight / 2; }));
+    await p.screenshot({ path: `${shots}/Candidates.png` });
+    await scen.getByRole("button", { name: /Adopt/ }).click(); await p.waitForTimeout(400);
+    ok("the last candidate can be adopted from there", (await cands.count()) === 0 && (await rowOf("Event 6 via Provider").count()) === 1);
+
+    // A form saved with only its name records no choice nobody made.
+    await tab("Assets");
+    await p.locator(".panel", { hasText: "Business Assets" }).first().getByRole("button", { name: /^\s*Business Asset$/ }).first().click();
+    await p.waitForSelector(".modal-lg .form-grid");
+    const kind = p.locator(".modal-lg .field", { has: p.locator("label", { hasText: /^Type$/ }) }).locator("select");
+    ok("a new record starts with no option picked", (await kind.inputValue()) === "");
+    await p.locator(".modal-lg .field input").first().fill("Unanswered asset");
+    await p.locator(".modal-lg-foot .btn.primary").click(); await p.waitForTimeout(400);
+    const made = rowOf("Unanswered asset");
+    ok("...and saved untouched it shows a dash, in scope", /—/.test(await made.innerText()) && !/Information/.test(await made.innerText()) && !/out of scope/.test(await made.innerText()));
     await ctx.close();
   }
 } catch (e) {

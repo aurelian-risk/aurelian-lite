@@ -10,6 +10,7 @@ import { DEFAULT_CALIBRATION, techniqueId } from "./calibration";
 import { deriveInputs } from "./quantModel";
 import { TECHNIQUE_MITIGATIONS, mitigationIds, mitigates } from "./attackMitigations";
 import { RETIRED_TACTICS, currentTechnique, techniqueById } from "./mitre";
+import { scenarioGaps, strategicModel } from "./scenarios";
 import { t as tr } from "./i18n";
 
 export type Severity = "high" | "medium" | "low";
@@ -272,7 +273,7 @@ export function lintStudy(tax: Taxonomy, study: Study): LintCheck[] {
   // hangs off. Without it every actor is charged the same generic rate.
   if (has("risk_origin")) {
     add("actor-no-category", "Risk sources with no category", "medium",
-      "The category selects how often an actor of this kind attacks at all - a criminal crew and a state actor differ by more than an order of magnitude. Without it the quantification charges a generic rate.",
+      "The category selects how often an actor of this kind attacks at all - a criminal crew and a state actor differ by more than an order of magnitude. Without it the quantification charges a generic rate. A supply chain is a path, not an actor: model it as a stakeholder, and give the category to whoever is behind it.",
       "risk_origin", ents("risk_origin").filter((r) => !String(r.values.category ?? "").trim()));
   }
 
@@ -303,6 +304,38 @@ export function lintStudy(tax: Taxonomy, study: Study): LintCheck[] {
     add("entry-no-technique", "Chains whose first step names no technique", "medium",
       "The entry technique decides two things at once: how often the actor gets into contact, and how much skill the first foothold takes. Naming it (e.g. T1566 Phishing) is the cheapest way to sharpen both.",
       "kill_chain_step", entries.filter((st) => !/T\d{4}/.test(String(st.values.technique ?? ""))));
+  }
+
+  // ── Do the strategic scenarios follow from workshops 1 to 3? ────────────
+  const sm = strategicModel(tax);
+  if (sm?.objectiveF) {
+    const objF = sm.objectiveF;
+    add("objective-other-source", "Strategic scenarios whose target objective belongs to another risk source", "low",
+      "A scenario starts from a pair: a risk source and one of its own objectives. Choose an objective of the scenario's source, or change the source.",
+      sm.scenario.key, ents(sm.scenario.key).filter((s) => {
+        const o = study.entities.find((e) => e.id === s.values[objF.key]);
+        return !!o && o.values[sm.pursuedF.key] !== s.values[sm.sourceF.key];
+      }));
+  }
+  if (sm) {
+    add("scenario-not-derivable", "Strategic scenarios that do not follow from workshops 1–3", "medium",
+      "The objective, the feared event and the stakeholder have to meet at one business asset. Usually a link is missing: the objective does not aim at the asset, the feared event sits on another asset, or the stakeholder has no access to a supporting asset of it. The Strategic Scenarios tab names the reason per scenario.",
+      sm.scenario.key, ents(sm.scenario.key).filter((s) => scenarioGaps(tax, study, s).length > 0));
+  }
+
+  // A feared event against the need its asset states. An asset that states none is not
+  // judged: that is a field left open, not a contradiction.
+  {
+    const asset = tax.entityTypes.find((t) => t.fields.some((f) => f.key === "security_need" && f.type === "multienum"));
+    const fe = asset && tax.entityTypes.find((t) => t.fields.some((f) => f.key === "impact")
+      && t.fields.some((f) => f.type === "ref" && f.refType === asset.key));
+    const link = fe?.fields.find((f) => f.type === "ref" && f.refType === asset?.key);
+    if (fe && link) add("impact-not-needed", "Feared events whose impact is not among their business asset's security needs", "low",
+      "Either the asset's security need is missing a criterion, or the feared event describes a loss the asset does not need protecting from.",
+      fe.key, ents(fe.key).filter((e) => {
+        const need = study.entities.find((a) => a.id === e.values[link.key])?.values.security_need;
+        return Array.isArray(need) && need.length > 0 && !!e.values.impact && !need.includes(String(e.values.impact));
+      }));
   }
 
   // Risk sources not used by any strategic scenario.

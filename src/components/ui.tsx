@@ -92,7 +92,7 @@ export function Dialog({
 
 export function ScaleInput({
   value, max, onChange, label,
-}: { value: number; max: number; onChange: (v: number) => void; label: string }) {
+}: { value: number | null; max: number; onChange: (v: number) => void; label: string }) {
   return (
     <div className="multi">
       {Array.from({ length: max }, (_, i) => i + 1).map((n) => (

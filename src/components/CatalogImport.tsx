@@ -20,6 +20,7 @@ import { looksLikeOscal, parseOscalCatalog } from "../domain/oscal";
 import { isExtractable, extractFileText } from "../domain/docextract";
 import { isSpreadsheet, readWorkbook, sheetToCsv, type Sheet } from "../domain/xlsx";
 import { useStore } from "../domain/store";
+import { relabelPlan } from "../domain/relabel";
 import { downloadText } from "../domain/clipboard";
 import { Icon, Overlay } from "./ui";
 
@@ -37,6 +38,7 @@ const TEMPLATE = JSON.stringify({ name: "My framework", source: "where the conte
 
 export function CatalogImport({ tax, study, onClose }: { tax: Taxonomy; study: Study; onClose: () => void }) {
   const addEntity = useStore((s) => s.addEntity);
+  const relabelRequirements = useStore((s) => s.relabelRequirements);
   const targets = useMemo(() => catalogTargets(tax), [tax]);
   const [kind, setKind] = useState<"requirement" | "measure">(targets[0]?.kind ?? "requirement");
   const [text, setText] = useState("");
@@ -123,7 +125,7 @@ export function CatalogImport({ tax, study, onClose }: { tax: Taxonomy; study: S
   // yields the compressed streams, which is neither a table nor a list and is rightly
   // refused - but for the wrong reason, and after the user has already chosen the file.
   /** Read one sheet of the workbook currently held. */
-  const useSheet = (sheets: Sheet[], i: number, base: string) => {
+  const takeSheet = (sheets: Sheet[], i: number, base: string) => {
     setSheetIdx(i);
     const csv = sheetToCsv(sheets[i]?.rows ?? []);
     if (!csv.trim()) { setTable(null); setMsg(`The sheet "${sheets[i]?.name}" is empty.`); return; }
@@ -147,7 +149,7 @@ export function CatalogImport({ tax, study, onClose }: { tax: Taxonomy; study: S
       // says which one is showing and every other sheet is one press away.
       let big = 0;
       sheets.forEach((sh, i) => { if (sh.rows.length > sheets[big].rows.length) big = i; });
-      useSheet(sheets, big, base);
+      takeSheet(sheets, big, base);
       return;
     }
     setBook(null);
@@ -209,6 +211,10 @@ export function CatalogImport({ tax, study, onClose }: { tax: Taxonomy; study: S
     setMsg(`${vocabMode === "replace" ? "Replaced" : "Extended"} ${vocabPicked.length} `
       + `vocabular${vocabPicked.length === 1 ? "y" : "ies"} from ${fw.name}.`);
   };
+  // Requirements this catalogue knows, standing in the study under its internal identifier.
+  const stale = useMemo(() => (kind === "requirement" && items.length ? relabelPlan(tax, study, [fw]).length : 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, tax, study.entities, kind, name, srcLabel]);
   const inStudy = (it: FrameworkItem) => (target ? target.exists(existing, fw, it) : false);
   // selected = parsed, not already in the study, and not un-checked by the user.
   const chosen = items.filter((it, i) => !inStudy(it) && !excluded.has(i));
@@ -216,6 +222,7 @@ export function CatalogImport({ tax, study, onClose }: { tax: Taxonomy; study: S
 
   const doImport = () => {
     if (!target || chosen.length === 0) return;
+    if (stale) relabelRequirements(fw);
     for (const it of chosen) addEntity(target.type.key, target.toValues(fw, it));
     setMsg(`${tn("ui.catalogimport.added", chosen.length, "Added {0} " + kind, "Added {0} " + kind + "s")} to the study — the rest stay unselected.`);
     // keep the list visible: added items now re-render as "in study".
@@ -317,7 +324,7 @@ export function CatalogImport({ tax, study, onClose }: { tax: Taxonomy; study: S
               <div className="panel-body" style={{ padding: "8px 14px 12px", display: "flex", flexWrap: "wrap", gap: 8 }}>
                 {book.sheets.map((sh, i) => (
                   <button key={sh.name + i} className={"btn sm " + (i === sheetIdx ? "primary" : "ghost")}
-                    onClick={() => useSheet(book.sheets, i, book.base)}>
+                    onClick={() => takeSheet(book.sheets, i, book.base)}>
                     {sh.name} <span className="badge">{sh.rows.length - 1}</span>
                   </button>
                 ))}
@@ -429,6 +436,14 @@ export function CatalogImport({ tax, study, onClose }: { tax: Taxonomy; study: S
                   {vocabMode === "replace" ? "Replace" : "Extend"} {vocabPicked.length || ""} vocabular{vocabPicked.length === 1 ? "y" : "ies"}
                 </button>
               </div>
+            </div>
+          )}
+
+          {stale > 0 && (
+            <div className="guide" style={{ marginTop: 12 }}>
+              {tn("ui.catalogimport.stale", stale, "{0} requirement in the study stands under this catalogue's internal identifier.",
+                "{0} requirements in the study stand under this catalogue's internal identifiers.")}{" "}
+              <button className="btn sm" onClick={() => relabelRequirements(fw)}>{tr("ui.catalogimport.relabel", "Use the readable identifiers")}</button>
             </div>
           )}
 

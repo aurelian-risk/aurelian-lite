@@ -3,7 +3,7 @@
 // field values, and clickable incoming/outgoing relationships (navigate).
 import type { EntityRecord, FieldDef, FieldValue, Study, Taxonomy } from "../domain/types";
 import { t as tr } from "../domain/i18n";
-import { fieldLabel, fieldRelation, getType, recordTitle, refFields, scaleLabel, typeLabel } from "../domain/taxonomy";
+import { fieldLabel, fieldRelation, getType, optionLabels, recordTitle, refFields, scaleLabel, typeLabel } from "../domain/taxonomy";
 import { Icon } from "./ui";
 
 function valueText(tax: Taxonomy, study: Study, f: FieldDef, v: FieldValue): string {
@@ -16,6 +16,7 @@ function valueText(tax: Taxonomy, study: Study, f: FieldDef, v: FieldValue): str
   switch (f.type) {
     case "scale": return typeof v === "number" ? scaleLabel(f, v) : String(v);
     case "boolean": return v ? "yes" : "no";
+    case "multienum": return optionLabels(f, v) || "—";
     case "ref": return typeof v === "string" ? nameOf(v) : "—";
     case "multiref": return Array.isArray(v) && v.length ? (v as string[]).map(nameOf).join(", ") : "—";
     default: return String(v);

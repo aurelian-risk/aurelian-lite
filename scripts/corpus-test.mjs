@@ -81,17 +81,18 @@ const OSCAL_SOURCES = [
     // because they fail differently: `items` changes when the BSI edits the ruleset, the
     // property set changes when they change its data model.
     //
-    // 1000 requirements over four nesting levels - 652 at the top, 327 one below, 19 and 2
-    // deeper. Sub-requirements are requirements in their own right here: every one of the
-    // 1000 carries its own statement, security level and effort level. Counting only the
+    // As published on 18 December 2026: ids and group ids are UUIDs, the citable identifier
+    // is the `label` property. Sub-requirements are requirements in their own right: every
+    // one of the 1014 carries its own statement, security level and effort level. Counting only the
     // top level would lose a third of the ruleset.
     expect: {
       title: "Anwenderkatalog Grundschutz++",
-      items: 1000,
-      topLevel: 652,
-      practices: 20,
+      items: 1014,
+      topLevel: 657,
+      practices: 21,
       props: ["action_word", "alt-identifier", "authenticity", "availability", "confidentiality",
         "documentation", "effort_level", "integrity", "modal_verb", "result", "sec_level", "tags", "threats"],
+      labelled: "KONF.2.9",
       statement: { id: "BER.1.1", contains: "Berechtigung MUSS Verfahren und Regelungen" },
     },
   },
@@ -195,6 +196,9 @@ for (const s of OSCAL_SOURCES) {
   ok(`${s.name}: every requirement carries its own security and effort level`,
     fw.items.every((i) => i.props?.sec_level && i.props?.effort_level),
     `${fw.items.filter((i) => !(i.props?.sec_level && i.props?.effort_level)).length} without`);
+  ok(`${s.name}: ${e.labelled} is found by its label`, fw.items.some((i) => i.ref_id === e.labelled));
+  ok(`${s.name}: no reference and no category is an internal id`,
+    fw.items.every((i) => !/^_/.test(i.ref_id) && !/(^|\/ )_/.test(i.section ?? "")));
   const top = fw.items.filter((i) => (i.ref_id.match(/\./g) ?? []).length <= 2).length;
   ok(`${s.name}: ${e.topLevel} of them at the top level`, top === e.topLevel, `got ${top}`);
 }
