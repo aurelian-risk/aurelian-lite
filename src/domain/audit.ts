@@ -171,6 +171,12 @@ export const STUDY_SCOPE = "";
 export const entryKey = (e: Pick<ChangeEntry, "ts" | "editor" | "kind" | "entity" | "changes" | "comment">): string =>
   stable({ ts: e.ts, editor: e.editor, kind: e.kind, entity: e.entity, changes: e.changes ?? null, comment: e.comment ?? null });
 
+/** Does this study bring any history of its own - a log, or the per-record history that
+ *  preceded it? A file written by hand, by a script or by a language model brings none, and
+ *  that is a different statement from a log that does not hold up. */
+export const hasHistory = (s: { log?: ChangeEntry[]; entities?: Array<{ history?: unknown[] }> }): boolean =>
+  !!s.log?.length || (s.entities ?? []).some((e) => !!e.history?.length);
+
 /** Plain-language summary of a verdict, for the import preview and for the entry that
  *  records the import. */
 export function verdictText(v: LogVerdict): string {

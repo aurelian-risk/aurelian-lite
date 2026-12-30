@@ -14,7 +14,7 @@ import { useMemo, useRef, useState, useEffect, type RefObject } from "react";
 import { t as tr } from "../domain/i18n";
 import { getGroupKey, setGroupKey as storeGroupKey, getSort, setSort as storeSort } from "../domain/viewstate";
 import type { EntityRecord, EntityTypeDef, FieldDef, FieldValue } from "../domain/types";
-import { fieldLabel, scaleLabel, typeLabelPlural } from "../domain/taxonomy";
+import { fieldLabel, optionLabels, scaleLabel, typeLabelPlural } from "../domain/taxonomy";
 import { facetsOf, countFacets, filterItems, groupItems, sortItems, activeCount, type Selection, type Sort } from "../domain/tablefilter";
 import { Icon, useDismissOnEscape } from "./ui";
 
@@ -25,6 +25,7 @@ export function displayValue(f: FieldDef, v: FieldValue): string {
   switch (f.type) {
     case "scale": return typeof v === "number" ? scaleLabel(f, v) : "";
     case "boolean": return v ? "yes" : "no";
+    case "multienum": return optionLabels(f, v);
     case "ref": case "multiref": return "";
     default: return String(v);
   }

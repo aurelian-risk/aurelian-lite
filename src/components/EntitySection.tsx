@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { t as tr, tn } from "../domain/i18n";
 import type { EntityRecord, EntityTypeDef, FieldDef, FieldType, FieldValue, Study, Taxonomy } from "../domain/types";
-import { columnFields, fieldLabel, fieldRelation, getType, isSetBack, optionLabel, recordTitle, refFields, scaleLabel, scaleMax, setBackBlocked, titleField, toggleStates, typeLabel, typeLabelPlural, typeNameOf } from "../domain/taxonomy";
+import { columnFields, fieldLabel, fieldRelation, getType, isSetBack, isSetBackIn, optionLabel, optionLabels, recordTitle, refFields, scaleLabel, scaleMax, setBackBlocked, titleField, toggleStates, typeLabel, typeLabelPlural, typeNameOf } from "../domain/taxonomy";
 import { foldScope, getFolds, getHiddenColumns, setFolds, setHiddenColumns } from "../domain/viewstate";
 import { scopeChange, deleteChange } from "../domain/scope";
 import { deletedRefs } from "../domain/audit";
@@ -11,6 +11,8 @@ import { TableTools, useTableFilter } from "./TableTools";
 import { useStore } from "../domain/store";
 import { ChangeHistoryModal, IntegrityBadge } from "./ChangeHistoryModal";
 import { entryOf } from "../domain/audit";
+import { ratesThreat, thresholdsOf, threatLevel, zoneOf, type ZoneThresholds } from "../domain/ecosystem";
+import { ThreatBadge } from "./ThreatMap";
 import { EntityModal } from "./EntityModal";
 import { Icon, Overlay, ScaleBadge, ScaleBars, useDismissOnEscape } from "./ui";
 
@@ -31,6 +33,7 @@ const COL_WIDTH: Record<FieldType, number> = {
   number: 80,
   boolean: 96,
   enum: 150,       // "Maintenance / IT support" whole; at 124 it read "Maintena…"
+  multienum: 164,  // two words and a count
   scale: 148,      // bars plus the longest scale label
   text: 156,
   textarea: 156,   // never a column today (columnFields drops it), sized for completeness
@@ -45,7 +48,7 @@ const NAME_MIN = 320;
 const tableMinWidth = (cols: FieldDef[]) =>
   NAME_MIN + cols.reduce((w, c) => w + COL_WIDTH[c.type], 0);
 
-function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onToggle, toggleBlocked }:
+function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onToggle, toggleBlocked, reason }:
   /** `type` is not decoration: a field key is not unique across types, so a reading looked
    *  up without it can only ever find the wording shared by every type that has the key.
    *  `asset_type` means one set of values on a business asset and another on a supporting
@@ -54,7 +57,9 @@ function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onTo
     onOpen?: (id: string) => void;
     onToggle?: (field: FieldDef, next: string) => void;
     /** Why the switch may not be flipped right now, if it may not - see setBackBlocked. */
-    toggleBlocked?: string | null }) {
+    toggleBlocked?: string | null;
+    /** Why the record is out of scope, where it says so. */
+    reason?: string }) {
   // What this field used to point at and no longer can, read out of the change log. A
   // deletion clears the reference, so an empty field is all that is left in the data - and
   // an empty field says nothing about whether it was ever filled. The mark says so.
@@ -85,12 +90,15 @@ function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onTo
         // Blocked only in the direction that would take the record out of play: putting
         // one IN is never in conflict with anything.
         return (
+          <>
           <button className={"cell-toggle" + (on ? " on" : "") + (on && toggleBlocked ? " locked" : "")}
             disabled={!!(on && toggleBlocked)}
             title={(on && toggleBlocked) || `${optionLabel(field, field.options[on ? 0 : 1], type)} instead`}
             onClick={(e) => { e.stopPropagation(); if (!(on && toggleBlocked)) onToggle(field, field.options![on ? 0 : 1]); }}>
             {optionLabel(field, field.options[on ? 1 : 0], type)}
           </button>
+          {!on && reason && <div className="hint scope-why">{reason}</div>}
+          </>
         );
       }
       // A two-state field is never unset. Silence means the first state is NOT in force -
@@ -102,8 +110,18 @@ function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onTo
         return <span className="badge">{optionLabel(field, field.options[String(value ?? "") !== field.options[0] ? 1 : 0], type)}</span>;
       return value ? <span className="badge" title={String(value)}>{optionLabel(field, String(value), type)}</span> : <span className="hint">—</span>;
     }
+    case "multienum": {
+      const picked = Array.isArray(value) ? (value as string[]) : [];
+      if (!picked.length) return <span className="hint">—</span>;
+      return <div className="multi" title={optionLabels(field, picked, type)}>
+        {picked.map((o) => <span className="badge" key={o}>{optionLabel(field, o, type)}</span>)}</div>;
+    }
     case "scale": {
-      const v = typeof value === "number" ? value : 1;
+      // Not rated is not the lowest rating. Drawn as step 1, a feared event nobody has judged
+      // yet read "negligible" - and an unset strength read "weak" beside a quantification
+      // that takes it as very strong.
+      if (typeof value !== "number") return <span className="hint">—</span>;
+      const v = value;
       return <ScaleBadge value={v} max={scaleMax(field)} label={scaleLabel(field, v, type)} positive={field.polarity === "positive"} />;
     }
     case "boolean":
@@ -126,6 +144,13 @@ function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onTo
     default:
       return <span>{clip(String(value ?? ""), 60) || <span className="hint">—</span>}</span>;
   }
+}
+
+const THREAT_WIDTH = 170;
+/** The computed level and zone, or a dash while one of the four ratings is missing. */
+function ThreatOf({ type, record, th }: { type: EntityTypeDef; record: EntityRecord; th: ZoneThresholds }) {
+  const level = threatLevel(type, record);
+  return level === null ? <span className="hint">—</span> : <ThreatBadge level={level} zone={zoneOf(level, th)} />;
 }
 
 /** A row someone asked to be shown - from the study-wide search, where a hit names a
@@ -175,7 +200,13 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
   // table carried a search box at nine rows and none at seven, and a two-row table got one
   // because it happened to be wide. Measured before the change (harness/table-tools.mjs):
   // seven tables offered one, five of them with four rows or fewer.
-  const findable = isCatalogTarget(tax, type.key);
+  // A reason for being out of scope is the other thing that is looked for rather than read:
+  // "what did we defer?" cuts across a table of any length.
+  const reasonF = type.fields.find((x) => x.onlySetBack);
+  const reasonOf = (r: EntityRecord) => { const v = reasonF ? String(r.values[reasonF.key] ?? "") : ""; return reasonF && v ? optionLabel(reasonF, v, type) : undefined; };
+  const findable = isCatalogTarget(tax, type.key) || items.some((r) => !!reasonOf(r));
+  // The threat level is worked out, not entered, so it is a column without a field.
+  const threat = ratesThreat(type) ? thresholdsOf(study) : null;
   // The column choice is offered on every table that has columns to choose between. It
   // used to hang on the table's width (wider than 960px of columns), and the reader could
   // not see the rule: the stakeholder table had the button, the business-asset table beside
@@ -303,11 +334,12 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
             {tr('ui.entitysection.nothing-matches', 'Nothing matches.')} <button className="btn ghost sm" onClick={clearAll}>{tr('ui.entitysection.clear-filters', 'Clear filters')}</button>
           </div>
         ) : (
-          <table className="tbl" style={{ minWidth: tableMinWidth(cols) }}>
+          <table className="tbl" style={{ minWidth: tableMinWidth(cols) + (threat ? THREAT_WIDTH : 0) }}>
             <colgroup>
               {/* No width: in a fixed layout the unsized column takes what the sized ones
                   leave, so the name grows with the window and there is no dead gutter. */}
               <col />
+              {threat && <col style={{ width: THREAT_WIDTH }} />}
               {cols.map((c) => <col key={c.key} style={{ width: COL_WIDTH[c.type] }} />)}
             </colgroup>
             <thead>
@@ -316,6 +348,7 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
                   a sorted table is never mistaken for the order somebody entered. */}
               <tr>
                 {sortableHead(title, type.fields.find((f) => f.key === title)?.label ?? "Name")}
+                {threat && <th>{tr("ui.threatmap.level", "Threat level")}</th>}
                 {cols.map((c) => sortableHead(c.key, fieldLabel(c, type)))}
               </tr>
             </thead>
@@ -323,7 +356,7 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
             <tbody key={g.key || "_"} className={groupField ? "grouped" : undefined}>
               {groupField && (
                 <tr className="group-row" onClick={() => toggleGroup(g.key)}>
-                  <th colSpan={cols.length + 1}>
+                  <th colSpan={cols.length + 1 + (threat ? 1 : 0)}>
                     <span className={"caret" + (collapsed.has(g.key) ? "" : " open")}><Icon.chevron /></span>
                     {g.key || <span className="hint">no {fieldLabel(groupField, type).toLowerCase()}</span>}
                     <span className="badge">{g.items.length}</span>
@@ -348,8 +381,9 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
                           <div className="desc">{clip(r.values.description)}</div>
                         )}
                       </td>
+                      {threat && <td><ThreatOf type={type} record={r} th={threat} /></td>}
                       {cols.map((c) => <td key={c.key}><FieldValueView field={c} type={type} value={r.values[c.key] ?? null} tax={tax} study={study} recordId={r.id}
-                        onOpen={openEntity} toggleBlocked={setBackBlocked(tax, study, r)}
+                        onOpen={openEntity} toggleBlocked={setBackBlocked(tax, study, r)} reason={c.toggle ? reasonOf(r) : undefined}
                         onToggle={(f, next) => {
                           // Out of the perimeter is the direction with consequences: what
                           // cannot stand without this record goes too, and what would be
@@ -368,7 +402,7 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
                     </tr>
                     {isOpen && (
                       <tr className="detail-row">
-                        <td colSpan={cols.length + 1}>
+                        <td colSpan={cols.length + 1 + (threat ? 1 : 0)}>
                           <EntityDetail type={type} record={r} tax={tax} study={study} color={color}
                             onEdit={() => setModal({ typeKey: type.key, record: r })}
                             onDelete={() => deleteEntity(r.id)} onOpenEntity={openEntity}
@@ -641,18 +675,26 @@ function EntityDetail({ type, record, tax, study, color, onEdit, onDelete, onOpe
       {scaleFields.length > 0 && (
         <div className="d-scales">
           {scaleFields.map((f) => {
-            const v = typeof record.values[f.key] === "number" ? (record.values[f.key] as number) : 1;
+            const v = record.values[f.key];
             return (
               <div className="d-scale-row" key={f.key}>
                 <span className="d-k">{fieldLabel(f, type)}</span>
-                <ScaleBars value={v} max={scaleMax(f)} label={scaleLabel(f, v, type)} positive={f.polarity === "positive"} />
+                {typeof v === "number"
+                  ? <ScaleBars value={v} max={scaleMax(f)} label={scaleLabel(f, v, type)} positive={f.polarity === "positive"} />
+                  : <span className="hint">—</span>}
               </div>
             );
           })}
+          {ratesThreat(type) && (
+            <div className="d-scale-row">
+              <span className="d-k">{tr("ui.threatmap.level", "Threat level")}</span>
+              <ThreatOf type={type} record={record} th={thresholdsOf(study)} />
+            </div>
+          )}
         </div>
       )}
       <div className="detail-grid">
-        {otherScalars.map((f) => (
+        {otherScalars.filter((f) => !f.onlySetBack || isSetBackIn(type, record)).map((f) => (
           <div className="d-item" key={f.key}>
             <span className="d-k">{fieldLabel(f, type)}</span>
             <div className="d-v"><FieldValueView field={f} type={type} value={record.values[f.key] ?? null} tax={tax} study={study} recordId={record.id} /></div>

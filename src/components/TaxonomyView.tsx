@@ -10,7 +10,7 @@ import { DataMenu } from "./DataMenu";
 import { Dialog, Icon } from "./ui";
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "field";
-const FIELD_TYPES: FieldType[] = ["text", "textarea", "enum", "scale", "number", "boolean", "ref", "multiref"];
+const FIELD_TYPES: FieldType[] = ["text", "textarea", "enum", "multienum", "scale", "number", "boolean", "ref", "multiref"];
 
 export function TaxonomyView() {
   const tax = useStore((s) => s.taxonomy);
@@ -178,7 +178,7 @@ function TypeEditor({ type, tax, updateType, onDelete }: {
             </label>
             <button className="btn ghost sm danger" onClick={() => removeField(idx)} aria-label={tr('ui.taxonomy.remove-field', 'Remove field')}><Icon.trash /></button>
           </div>
-          {f.type === "enum" && (
+          {(f.type === "enum" || f.type === "multienum") && (
             <input className="mono" style={{ marginTop: 6, fontSize: 12 }} value={(f.options ?? []).join(", ")}
               onChange={(e) => setField(idx, { options: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })}
               placeholder="comma,separated,options" />

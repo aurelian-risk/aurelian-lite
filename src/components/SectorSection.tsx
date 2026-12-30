@@ -7,9 +7,35 @@
 import type { Study } from "../domain/types";
 import { t as tr } from "../domain/i18n";
 import { useStore } from "../domain/store";
+import { ecosystemType, thresholdsOf } from "../domain/ecosystem";
 import { DEFAULT_CALIBRATION, knownSector, READINESS, SECTORS, SECTOR_NOTES, SIZES, sizeFactorOf } from "../domain/calibration";
 
+/** Where the zones of the ecosystem map begin. Written when the field is left, not per key:
+ *  "2." on the way to "2.5" is not a threshold, and each write is an entry in the log. */
+function ThresholdInputs({ study }: { study: Study }) {
+  const updateStudy = useStore((s) => s.updateStudy);
+  const th = thresholdsOf(study);
+  const field = (key: "threat_danger" | "threat_control", label: string, value: number) => (
+    <label className="hint" style={{ marginLeft: 10 }}>{label}{" "}
+      <input key={`${key}-${value}`} className="btn sm threat-pick" type="number" min={0.1} step={0.1} defaultValue={value}
+        onBlur={(e) => {
+          const n = Number(e.target.value), next = { ...th, [key === "threat_danger" ? "danger" : "control"]: n };
+          if (n === value) return;
+          if (!(next.control > 0 && next.danger > next.control)) { e.target.value = String(value); return; }
+          updateStudy(study.id, { [key]: n });
+        }} />
+    </label>
+  );
+  return (
+    <span title={tr("ui.sector.threat-title", "Threat level from which a stakeholder is in the danger and in the control zone of the ecosystem map")}>
+      {field("threat_danger", tr("ui.sector.danger-from", "danger from"), th.danger)}
+      {field("threat_control", tr("ui.sector.control-from", "control from"), th.control)}
+    </span>
+  );
+}
+
 export function SectorSection({ study, color }: { study: Study; color: string }) {
+  const tax = useStore((s) => s.taxonomy);
   const updateStudy = useStore((s) => s.updateStudy);
   const cal = study.calibration ?? DEFAULT_CALIBRATION;
   const sector = study.sector ?? "";
@@ -49,6 +75,7 @@ export function SectorSection({ study, color }: { study: Study; color: string })
           <option value="">{tr("ui.sector.readiness-unset", "Plan on paper (unset)")}</option>
           {READINESS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
+        {ecosystemType(tax) && <ThresholdInputs study={study} />}
       </div>
       <div className="panel-body sect-body">
         {sector ? (

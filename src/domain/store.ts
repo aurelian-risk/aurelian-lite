@@ -8,16 +8,18 @@ import { forgetStudy } from "./viewstate";
 import type {
   AppState, Bundle, ChangeEntry, EntityRecord, FieldValue, ID, QuantTuning, Study, Taxonomy,
 } from "./types";
-import { DEFAULT_TAXONOMY, getType, recordTitle, reconcileTaxonomy } from "./taxonomy";
+import { DEFAULT_TAXONOMY, getType, recordTitle, reconcileTaxonomy, settleScope } from "./taxonomy";
 import { reconcileCalibration, type Calibration } from "./calibration";
 import { scopeValue, deleteChange } from "./scope";
 import { loadRaw, saveState } from "./persistence";
-import { isPristineSample, makeSampleStudy } from "../profile";
+import { BUNDLED_FRAMEWORKS, isPristineSample, makeSampleStudy } from "../profile";
+import { relabelStudy } from "./relabel";
+import type { Framework } from "./frameworks";
 
 /** Is this the product's sample study? The mark it carries, or - for one created before
  *  the mark existed - its untouched contents. */
 const isSample = (s: Study): boolean => s.sample === true || isPristineSample(s);
-import { appendAll, appendLog, diffValues, entryKey, getEditor, hashValues, sealLog, STUDY_SCOPE, verdictText, verifyLog, type LogInput } from "./audit";
+import { appendAll, appendLog, diffValues, entryKey, getEditor, hasHistory, hashValues, sealLog, STUDY_SCOPE, verdictText, verifyLog, type LogInput } from "./audit";
 
 function uid(): ID {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -167,7 +169,13 @@ function importEntries(
   ts: string, from: string, mode: "replace" | "merge", known?: ChangeEntry[],
   sealNote?: string,
 ): LogInput[] {
-  const base = migrateStudyLog(tax, incoming);
+  // A record that says neither when it was made nor what happened to it has no past to take
+  // over. It used to get a create entry all the same, dated with nothing; the import is the
+  // first thing known about it, so the import entry below is what accounts for it.
+  const sourced = incoming.log?.length ? incoming
+    : { ...incoming, log: undefined, entities: incoming.entities.filter((e) => e.createdAt || e.history?.length) };
+  const base = migrateStudyLog(tax, sourced);
+  const logged = hasHistory(incoming);
   // The verdict shown to the analyst is about the FILE, and only about the file - that is
   // what they are being asked to vouch for.
   const verdict = verifyLog(base.log, base.entities);
@@ -192,7 +200,8 @@ function importEntries(
   const gaps = new Set([...after.drifted, ...after.untracked]);
   const fixes: LogInput[] = result.filter((e) => gaps.has(e.id)).map((e) => ({
     ts, editor, kind: "import" as const, entity: e.id, entityType: e.type, title: titleOf(tax, e),
-    comment: `Taken over from ${from}; not accounted for by that file's change log.`,
+    comment: logged ? `Taken over from ${from}; not accounted for by that file's change log.`
+      : `Taken over from ${from}, which carries no change log.`,
     state: hashValues(e.values),
   }));
   // Records a destructive import drops. They are a consequence of the import like any
@@ -208,7 +217,7 @@ function importEntries(
     // by that key, and the signature checked out" is itself a tamper-evident record - which
     // is the only durable answer, since the seal itself cannot be re-verified against this
     // log after being re-chained into it.
-    comment: `${mode === "replace" ? "Replaced by" : "Merged with"} ${from} - ${verdictText(verdict)}. `
+    comment: `${mode === "replace" ? "Replaced by" : "Merged with"} ${from} - ${logged ? verdictText(verdict) : "no change log in the file"}. `
       + (sealNote ? `${sealNote} ` : "Carried no seal. ")
       + `Confirmed, and the chain continues from here.`,
   }];
@@ -259,7 +268,7 @@ export interface StoreState {
   mergeStudies: (studies: Study[]) => number;
 
   createStudy: (name: string, organization?: string, scope?: string) => ID;
-  updateStudy: (id: ID, patch: Partial<Pick<Study, "name" | "organization" | "scope" | "sector" | "size" | "readiness">>) => void;
+  updateStudy: (id: ID, patch: Partial<Pick<Study, "name" | "organization" | "scope" | "sector" | "size" | "readiness" | "threat_danger" | "threat_control">>) => void;
   deleteStudy: (id: ID) => void;
   /** Re-seed the product's sample study in the language now being read. Returns how many
    *  were replaced. */
@@ -279,6 +288,9 @@ export interface StoreState {
    *  so the log reads as the single decision it was rather than as five separate edits. */
   setScope: (ids: ID[], inPlay: boolean, comment?: string) => void;
   deleteEntity: (id: ID, comment?: string) => void;
+  /** Bring requirements recorded under a publisher's internal identifier to the readable
+   *  one this catalogue carries beside it. */
+  relabelRequirements: (fw: Framework) => void;
   setNodePos: (id: ID, x: number, y: number) => void;
   setLayout: (layout: Record<ID, { x: number; y: number }>) => void;
   /** Persist (or clear, when tuning is null) the quantification tuning of an op scenario. */
@@ -296,7 +308,10 @@ export const useStore = create<StoreState>((set, get) => ({
   hydrate: async () => {
     const raw = await loadRaw();
     const state = migrate(raw);
-    set({ ...state, hydrated: true });
+    const ts = nowISO();
+    const studies = state.studies.map((s) => relabelStudy(state.taxonomy, s, BUNDLED_FRAMEWORKS, ts));
+    set({ ...state, studies, hydrated: true });
+    if (studies.some((s, i) => s !== state.studies[i])) schedulePersist(get);
   },
 
   exportState: () => {
@@ -325,7 +340,10 @@ export const useStore = create<StoreState>((set, get) => ({
       // deletions. Throwing the chain away on a destructive import would destroy the very
       // evidence that the replacement took place.
       const known = new Map(get().studies.map((s) => [s.id, s]));
-      const built = b.studies.map((inc) => {
+      const built = b.studies.map((raw) => {
+        // An id the file leaves out is given once, here, so the record and the entry that
+        // accounts for it name the same thing.
+        const inc = { ...raw, entities: (raw.entities ?? []).map((e) => ({ ...e, id: e.id ?? uid(), values: e.values ?? {} })) };
         const cur = known.get(inc.id);
         const keepOwn = opts.studiesMode === "merge" && !!cur;
         const ents = new Map(keepOwn ? cur!.entities.map((e) => [e.id, e]) : []);
@@ -333,21 +351,21 @@ export const useStore = create<StoreState>((set, get) => ({
         // shape of the export - carries id, type and values and nothing else. What the
         // file leaves out is filled from the record it replaces, else from now.
         const was = new Map((cur?.entities ?? []).map((e) => [e.id, e]));
-        for (const e of inc.entities ?? []) {
-          const id = e.id ?? uid(), old = was.get(id);
-          ents.set(id, { ...e, id, values: e.values ?? {},
+        for (const e of inc.entities) {
+          const old = was.get(e.id);
+          ents.set(e.id, { ...e,
             createdAt: e.createdAt ?? old?.createdAt ?? ts, updatedAt: e.updatedAt ?? ts });
         }
         const entities = [...ents.values()];
         const dropped = cur && !keepOwn ? cur.entities.filter((e) => !ents.has(e.id)) : [];
-        return {
+        return relabelStudy(tax, {
           ...(cur ?? {}), ...inc, entities, updatedAt: ts,
           // As on load: an imported calibration keeps its edits and picks up the tables
           // added since the file was written, now rather than at the next start.
           ...(inc.calibration ? { calibration: reconcileCalibration(inc.calibration) } : {}),
           log: appendAll(cur?.log, importEntries(tax, inc, entities, dropped, ts, from, opts.studiesMode, cur?.log,
             opts.sealNotes?.[inc.id])),
-        } as Study;
+        } as Study, BUNDLED_FRAMEWORKS, ts);
       });
       if (opts.studiesMode === "merge") {
         const all = new Map(known);
@@ -387,7 +405,11 @@ export const useStore = create<StoreState>((set, get) => ({
       // a change to it that left no trace was a change to every risk figure that left no
       // trace. Name, organisation and scope are printed in the report and belong for the
       // same reason. Nothing is written when nothing actually changed.
-      const before = { name: s.name, organization: s.organization, scope: s.scope, sector: s.sector ?? "", size: s.size ?? "", readiness: s.readiness ?? "" };
+      const before = { name: s.name, organization: s.organization, scope: s.scope, sector: s.sector ?? "", size: s.size ?? "", readiness: s.readiness ?? "",
+        // Only where the study has one: a key added for every study would change the
+        // fingerprint of what older entries recorded.
+        ...(s.threat_danger != null || patch.threat_danger != null ? { threat_danger: s.threat_danger ?? "" } : {}),
+        ...(s.threat_control != null || patch.threat_control != null ? { threat_control: s.threat_control ?? "" } : {}) };
       const after = { ...before, ...Object.fromEntries(
         Object.entries(patch).map(([k, v]) => [k, v ?? ""])) } as typeof before;
       const changes = diffValues(before as unknown as Record<string, FieldValue>,
@@ -451,10 +473,11 @@ export const useStore = create<StoreState>((set, get) => ({
   },
   setActiveStudy: (id) => { set({ activeStudyId: id }); schedulePersist(get); },
 
-  addEntity: (type, values, source, comment) => {
+  addEntity: (type, entered, source, comment) => {
     const id = uid();
     const ts = nowISO();
     const tax = get().taxonomy;
+    const values = settleScope(getType(tax, type), entered);
     mutateActive(get, set, (study) => {
       const rec: EntityRecord = { id, type, values, createdAt: ts, updatedAt: ts, ...(source ? { source } : {}) };
       return {
@@ -465,11 +488,12 @@ export const useStore = create<StoreState>((set, get) => ({
     });
     return id;
   },
-  updateEntity: (id, values, comment) => {
+  updateEntity: (id, entered, comment) => {
     const tax = get().taxonomy;
     mutateActive(get, set, (study) => {
       const cur = study.entities.find((e) => e.id === id);
       if (!cur) return study;
+      const values = settleScope(getType(tax, cur.type), entered);
       const changes = diffValues(cur.values, values);
       if (!changes.length && !comment) return study;   // no-op edit: leave record and log alone
       const ts = nowISO();
@@ -491,7 +515,7 @@ export const useStore = create<StoreState>((set, get) => ({
         if (!want.has(e.id)) return e;
         const sv = scopeValue(tax, e, inPlay);
         if (!sv || String(e.values[sv.key] ?? "") === sv.value) return e;   // already there
-        const values = { ...e.values, [sv.key]: sv.value };
+        const values = settleScope(getType(tax, e.type), { ...e.values, [sv.key]: sv.value });
         const next = { ...e, values, updatedAt: ts };
         entries.push({ ...stamp(tax, next, ts), kind: "update",
           changes: diffValues(e.values, values), comment, state: hashValues(values) });
@@ -524,6 +548,10 @@ export const useStore = create<StoreState>((set, get) => ({
       ];
       return { ...pruned, layout, log: appendAll(study.log, entries) };
     });
+  },
+  relabelRequirements: (fw) => {
+    const tax = get().taxonomy;
+    mutateActive(get, set, (study) => relabelStudy(tax, study, [fw], nowISO()));
   },
   setNodePos: (id, x, y) => {
     mutateActive(get, set, (study) => ({ ...study, layout: { ...(study.layout ?? {}), [id]: { x, y } } }));

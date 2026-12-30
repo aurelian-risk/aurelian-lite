@@ -6,7 +6,7 @@
 import { useMemo, useState } from "react";
 import { t as tr, tn } from "../domain/i18n";
 import type { EntityRecord, EntityTypeDef, Study, Taxonomy } from "../domain/types";
-import { getType, recordTitle, scaleLabel, scaleMax, typeLabel, typeLabelPlural } from "../domain/taxonomy";
+import { getType, ratingOf, recordTitle, scaleLabel, scaleMax, typeLabel, typeLabelPlural } from "../domain/taxonomy";
 import { badColor } from "../domain/viz";
 import { EntityModal } from "./EntityModal";
 import { Icon } from "./ui";
@@ -26,8 +26,8 @@ export function AssetHeatmap({ tax, study, businessType, supportingType, color }
       : study.entities.filter((e) => e.type === supportingType.key && Array.isArray(e.values[suppRefF.key]) && (e.values[suppRefF.key] as string[]).includes(id));
     const max = critF ? scaleMax(critF) : 4;
     const tiles = items
-      .map((e) => ({ e, v: critF ? Number(e.values[critF.key] ?? 1) : 1, supporters: supportersOf(e.id) }))
-      .sort((a, b) => b.v - a.v);
+      .map((e) => ({ e, v: ratingOf(e, critF), supporters: supportersOf(e.id) }))
+      .sort((a, b) => (b.v ?? 0) - (a.v ?? 0));   // not rated: last
     return { critF, typeF, tiles, max };
   }, [tax, study, businessType, supportingType]);
 
@@ -51,8 +51,8 @@ export function AssetHeatmap({ tax, study, businessType, supportingType, color }
         <p className="ah-intro">{tr('ui.assetheatmap.your-business-assets-ranked', 'Your business assets ranked by criticality (most critical first). Click a tile to reveal the supporting assets it depends on - so you can focus protection where a compromise would hurt most.')}</p>
         <div className="asset-heat">
           {tiles.map(({ e, v, supporters }) => {
-            const ratio = (v - 1) / Math.max(1, max - 1);
-            const c = badColor(ratio);
+            const ratio = v === null ? 0 : (v - 1) / Math.max(1, max - 1);
+            const c = v === null ? "var(--fg-muted)" : badColor(ratio);
             const isOpen = open.has(e.id);
             const canExpand = supporters.length > 0;
             return (
@@ -67,7 +67,7 @@ export function AssetHeatmap({ tax, study, businessType, supportingType, color }
                   <button className="ah-open" title={`Open ${typeLabel(businessType).toLowerCase()}`} onClick={(ev) => { ev.stopPropagation(); setRec(e); }}><Icon.edit /></button>
                 </div>
                 <div className="ah-meta">
-                  <span className="ah-crit" style={{ color: c }}>{scaleLabel(critF, v)}</span>
+                  <span className="ah-crit" style={{ color: c }}>{v === null ? "—" : scaleLabel(critF, v)}</span>
                   {canExpand && <span className="ah-sup" title={tn("ui.assetheatmap.depend-on-this", supporters.length, "{0} depends on this asset", "{0} depend on this asset").replace("{0}", suppLabel(supporters.length))}>{suppLabel(supporters.length)}</span>}
                 </div>
                 {isOpen && (

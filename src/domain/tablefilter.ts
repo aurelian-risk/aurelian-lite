@@ -21,10 +21,16 @@ export interface Facet { field: FieldDef; values: FacetValue[] }
 /** field key → the values selected on it. Empty or absent means "no filter on this field". */
 export type Selection = Record<string, string[]>;
 
-const FACETABLE = new Set(["text", "enum", "scale", "boolean", "number"]);
+const FACETABLE = new Set(["text", "enum", "multienum", "scale", "boolean", "number"]);
 
 const isFacetable = (f: FieldDef, titleKey: string) =>
   f.key !== titleKey && f.key !== "description" && FACETABLE.has(f.type);
+
+/** The values one record offers a facet: one, or each option of a field that holds several -
+ *  "Confidentiality" has to find the record that needs confidentiality AND integrity. */
+const facetValues = (f: FieldDef, v: FieldValue, display: Display): string[] =>
+  (f.type === "multienum" ? (Array.isArray(v) ? v : []).map((o) => display(f, [o])) : [display(f, v)])
+    .map((s) => s.trim()).filter(Boolean);
 
 /** Fields whose values repeat often enough to be worth offering, most-repeating first.
  *
@@ -38,10 +44,11 @@ export function facetsOf(type: EntityTypeDef, items: EntityRecord[], display: Di
     if (!isFacetable(f, titleKey)) continue;
     const counts = new Map<string, number>();
     for (const r of items) {
-      const s = display(f, r.values[f.key] ?? null).trim();
-      if (!s) continue;
-      counts.set(s, (counts.get(s) ?? 0) + 1);
+      for (const s of facetValues(f, r.values[f.key] ?? null, display)) counts.set(s, (counts.get(s) ?? 0) + 1);
     }
+    // A reason for being out of scope is offered from the first record that gives one: the
+    // question is which records those are, and one reason answers it.
+    if (f.onlySetBack && counts.size && counts.size <= MAX_FACET_VALUES) { out.push({ field: f, values: [...counts].map(([value, count]) => ({ value, count })) }); continue; }
     if (counts.size < 2 || counts.size > MAX_FACET_VALUES) continue;
     // Every row distinct = an identifier, not a category.
     if (counts.size >= items.length) continue;
@@ -83,7 +90,7 @@ export function matchesSelection(type: EntityTypeDef, r: EntityRecord, sel: Sele
     if (!values?.length) continue;
     const f = type.fields.find((x) => x.key === key);
     if (!f) continue;
-    if (!values.includes(display(f, r.values[key] ?? null).trim())) return false;
+    if (!facetValues(f, r.values[key] ?? null, display).some((s) => values.includes(s))) return false;
   }
   return true;
 }

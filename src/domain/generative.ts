@@ -291,6 +291,11 @@ export async function extractByLLM(tax: Taxonomy, text: string, model: GenModel,
       const v = fieldVal(ent.values, f);
       if (v == null || v === "") continue;
       if (f.type === "enum" && f.options?.length) { const m = f.options.find((o) => nkey(o) === nkey(v)); if (m) values[f.key] = m; }
+      else if (f.type === "multienum") {
+        const said = (Array.isArray(v) ? v : String(v).split(/[,;]/)).map((x) => nkey(x));
+        const picked = (f.options ?? []).filter((o) => said.includes(nkey(o)));
+        if (picked.length) values[f.key] = picked;
+      }
       else if (f.type === "number") { const n = Number(v); if (!Number.isNaN(n)) values[f.key] = n; }
       // A scale is stored as a NUMBER everywhere else - the sample study, the matrix, the
       // quantification - and a field input handed a string falls back to 1 without saying

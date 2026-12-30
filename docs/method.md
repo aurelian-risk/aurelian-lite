@@ -40,6 +40,41 @@ from it. The result is a distribution, and the reading is the *mean annual loss*
 years (P90, P99), the exceedance curve, and — most useful — *where on the chain the
 attempts died*.
 
+### What a strategic scenario record is
+
+EBIOS RM counts one strategic scenario per pair of risk source and target objective and per
+feared event. It can have several **attack paths**, one per stakeholder the attacker comes
+through; all of them have the gravity of the feared event, and each leads to an operational
+scenario of its own.
+
+A strategic scenario **record is one attack path**: it names one stakeholder, or none for a
+direct attack. Records that share the pair and the feared event are the method's one
+scenario, and the Strategic Scenarios tab and the report print them together.
+
+Whether a record follows from the earlier workshops is read from their links:
+
+| Question | Link |
+|---|---|
+| What must not happen? | feared event → business asset |
+| Who wants it, and why? | risk source ← target objective → aims at → business asset |
+| Through whom? | stakeholder → access to → supporting asset → supports → business asset |
+
+Where the three meet at one business asset, with everything on the way in scope, the path is
+supported. The tab offers the supported paths no record covers, and a completeness check
+names the records that do not follow. A direct attack answers the first two questions only.
+
+### How dangerous a stakeholder is
+
+```
+threat level = (dependency × penetration) / (cyber maturity × trust)        each rated 1–4
+```
+
+Danger zone from 2.5, control zone from 1, watch zone below; the two thresholds are set per
+study, beside sector and size. The level exists only where all four ratings do. The coarser
+pair *exposure* and *reliability* stays on the stakeholder and speaks of the same things -
+exposure of dependency × penetration, reliability of maturity × trust - but neither pair is
+worked out from the other. The threat level is not an input of the quantification.
+
 ---
 
 ## 2. How often a scenario is attempted

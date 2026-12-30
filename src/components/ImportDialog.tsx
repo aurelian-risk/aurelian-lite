@@ -19,7 +19,7 @@ import { importDocs } from "../domain/documents";
 import { setModelId } from "../domain/embeddings";
 import { gen } from "../domain/gen";
 import { diffBundle, diffTotals, demoRevision, type StudyDiff, type FieldDelta } from "../domain/importdiff";
-import { verifyLog, verdictText, type LogVerdict } from "../domain/audit";
+import { hasHistory, verifyLog, verdictText, type LogVerdict } from "../domain/audit";
 import type { Bundle, FieldValue } from "../domain/types";
 import { Icon, Overlay } from "./ui";
 
@@ -49,7 +49,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{
     bundle: Bundle; diff: StudyDiff[]; note?: string; source?: string;
-    audit?: Array<{ name: string; verdict: LogVerdict;
+    audit?: Array<{ name: string; verdict: LogVerdict; logged: boolean;
       id: string; seals: Awaited<ReturnType<typeof verifyAllSeals>>; untracked: string[]; records: number }>;
   } | null>(null);
 
@@ -92,7 +92,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
       const verdict = verifyLog(s.log, s.entities);
       const byId = new Map(s.entities.map((e) => [e.id, e]));
       audit.push({
-        id: s.id, name: s.name, verdict, records: s.entities.length,
+        id: s.id, name: s.name, verdict, logged: hasHistory(s), records: s.entities.length,
         seals: await verifyAllSeals(s),
         untracked: verdict.untracked.map((id) => {
           const rec = byId.get(id); const t = rec && getType(tax, rec.type);
@@ -336,7 +336,7 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                   <strong>{tr('ui.import.not-sealed', 'Not sealed.')}</strong> {tr('ui.import.nothing-in-this-file', 'Nothing in this file says who produced it; its change\n                  log can only be checked against itself.')}
                 </div>
               )}
-              {a.untracked.length > 0 && (
+              {a.logged && a.untracked.length > 0 && (
                 // The count is the finding; the names are only wanted by whoever goes
                 // looking. Spelling out eight of a hundred and fifty-five buries the one
                 // number that matters in a paragraph nobody finishes reading.
@@ -348,16 +348,18 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                   <div className="idiff-untracked-list">{a.untracked.join(" · ")}</div>
                 </details>
               )}
-              <div className={"guide " + (a.verdict.ok ? "" : "warn")} style={{ marginBottom: 12 }}>
-                <strong>{a.name}</strong> — {a.verdict.ok
+              <div className={"guide " + (a.verdict.ok || !a.logged ? "" : "warn")} style={{ marginBottom: 12 }}>
+                <strong>{a.name}</strong> — {!a.logged
+                  ? tr("ui.import.no-log", "This file carries no change log; it was written outside the app. Its records are recorded as imported.")
+                  : a.verdict.ok
                   ? <>the file's own change log is <strong>complete and matches its data</strong>.</>
                   : <>this file's change log <strong>does not hold up: {verdictText(a.verdict)}</strong>. Its history is
                     taken over as it stands, and whatever it leaves unaccounted for is recorded as such.</>}
                 {" "}
                 {mode === "replace"
                   ? <>Destructive: the file decides this study's contents, and records it does not contain are recorded
-                    as deletions. This study's own chain is kept and continues{a.verdict.ok ? "" : " - the import, and what the file's log was worth, are written into it"}.</>
-                  : <>Additive: the file's records and entries are folded into this study's chain{a.verdict.ok ? "" : ", and the import notes what the file's log was worth"}.</>}
+                    as deletions. This study's own chain is kept and continues{a.verdict.ok || !a.logged ? "" : " - the import, and what the file's log was worth, are written into it"}.</>
+                  : <>Additive: the file's records and entries are folded into this study's chain{a.verdict.ok || !a.logged ? "" : ", and the import notes what the file's log was worth"}.</>}
               </div>
               </div>
             ))}

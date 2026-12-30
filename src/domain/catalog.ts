@@ -43,6 +43,9 @@ function withProps(type: EntityTypeDef, base: Record<string, FieldValue>, it: Fr
       case "boolean":
         out[f.key] = !/^(0|false|nein|no)$/i.test(raw.trim());
         break;
+      case "multienum":
+        out[f.key] = raw.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+        break;
       case "ref": case "multiref":
         break;                                    // a property is text; it cannot name a record id
       default:
@@ -51,6 +54,12 @@ function withProps(type: EntityTypeDef, base: Record<string, FieldValue>, it: Fr
   }
   return out;
 }
+
+/** The identifiers a catalogue item goes by besides its `ref_id`: a publisher's internal id
+ *  and its alternative. A record imported when those were read as the reference is still
+ *  the same requirement. */
+export const internalIdsOf = (it: FrameworkItem): string[] =>
+  [it.props?.id, it.props?.["alt-identifier"]].filter((x): x is string => !!x);
 
 export interface CatalogTarget {
   kind: "requirement" | "measure";
@@ -71,7 +80,8 @@ export function catalogTargets(tax: Taxonomy): CatalogTarget[] {
   if (reqType) out.push({
     kind: "requirement", type: reqType, bundled: BUNDLED_FRAMEWORKS,
     toValues: (fw, it) => withProps(reqType, requirementValues(fw, it), it),
-    exists: (ex, fw, it) => ex.some((r) => String(r.values.framework ?? "") === fw.name && String(r.values.ref_id ?? "") === it.ref_id),
+    exists: (ex, fw, it) => ex.some((r) => String(r.values.framework ?? "") === fw.name
+      && [it.ref_id, ...internalIdsOf(it)].includes(String(r.values.ref_id ?? ""))),
   });
 
   const stepType = tax.entityTypes.find((t) => t.fields.some((f) => f.type === "ref" && f.refType) && t.fields.some((f) => f.type === "number"));

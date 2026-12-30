@@ -29,7 +29,7 @@ export function relevantTypes(tax: Taxonomy, seed: string[]): EntityTypeDef[] {
 function fieldExcerpt(f: FieldDef): Record<string, unknown> {
   const out: Record<string, unknown> = { key: f.key, label: f.label, type: f.type };
   if (f.required) out.required = true;
-  if (f.type === "enum" && f.options) out.options = f.options;
+  if ((f.type === "enum" || f.type === "multienum") && f.options) out.options = f.options;
   if (f.type === "scale" && f.scaleLabels) out.scaleLabels = f.scaleLabels;
   if ((f.type === "ref" || f.type === "multiref") && f.refType) out.refType = f.refType;
   if (f.help) out.help = f.help;

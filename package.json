@@ -1,6 +1,6 @@
 {
   "name": "aurelian-lite",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Aurelian Lite - structured, offline cyber risk analysis (EBIOS RM) in a single portable HTML file",
   "type": "module",
   "license": "MPL-2.0",
@@ -30,7 +30,8 @@
     "preview": "vite preview",
     "test:e2e": "node scripts/e2e.mjs",
     "test:catalog": "esbuild src/domain/catalogimport.ts --bundle --format=esm --outfile=node_modules/.cache/catalogimport.mjs --log-level=error && MOD=node_modules/.cache/catalogimport.mjs node scripts/catalog-test.mjs",
-    "test:audit": "rm -rf node_modules/.cache/audit && esbuild src/domain/audit.ts src/profile/index.ts --bundle --format=esm --outdir=node_modules/.cache/audit --out-extension:.js=.mjs --log-level=error && MOD_A=node_modules/.cache/audit/domain/audit.mjs MOD_S=node_modules/.cache/audit/profile/index.mjs node scripts/audit-test.mjs",
+    "test:audit": "rm -rf node_modules/.cache/audit && mkdir -p node_modules/.cache/audit && esbuild src/domain/audit.ts src/profile/index.ts scripts/audit-entry.ts --bundle --splitting --format=esm --outdir=node_modules/.cache/audit --outbase=. --out-extension:.js=.mjs --define:import.meta.env={} --log-level=error && MOD_A=node_modules/.cache/audit/src/domain/audit.mjs MOD_S=node_modules/.cache/audit/src/profile/index.mjs MOD_ST=node_modules/.cache/audit/scripts/audit-entry.mjs node scripts/audit-test.mjs",
+    "test:scenarios": "esbuild scripts/scenarios-entry.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/scenarios.mjs --define:import.meta.env={} --banner:js=\"import{createRequire}from'node:module';const require=createRequire(import.meta.url);\" --log-level=error && MOD=node_modules/.cache/scenarios.mjs node scripts/scenarios-test.mjs",
     "test:scope": "rm -rf node_modules/.cache/scope && esbuild src/domain/scope.ts src/profile/index.ts src/profile/ebios/sample.ts --bundle --format=esm --outdir=node_modules/.cache/scope --out-extension:.js=.mjs --log-level=error && MOD_SC=node_modules/.cache/scope/domain/scope.mjs MOD_P=node_modules/.cache/scope/profile/index.mjs MOD_S=node_modules/.cache/scope/profile/ebios/sample.mjs node scripts/scope-test.mjs",
     "test:taxonomy": "esbuild src/domain/taxonomy.ts --bundle --format=esm --outfile=node_modules/.cache/taxonomy.mjs --log-level=error && MOD=node_modules/.cache/taxonomy.mjs node scripts/taxonomy-test.mjs",
     "test:list": "rm -rf node_modules/.cache/list && esbuild src/domain/listimport.ts src/domain/catalogimport.ts --bundle --format=esm --outdir=node_modules/.cache/list --out-extension:.js=.mjs --log-level=error && MOD_L=node_modules/.cache/list/listimport.mjs MOD_CI=node_modules/.cache/list/catalogimport.mjs node scripts/listimport-test.mjs",

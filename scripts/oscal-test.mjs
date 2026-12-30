@@ -100,5 +100,26 @@ ok("does not claim plain JSON is OSCAL", looksLikeOscal('{"name":"x","items":[]}
     && by("A.1").params === undefined, JSON.stringify({ open: by("A.2").params, set: by("A.1").params }));
 }
 
+// ── Identifiers: the one for machines and the one people cite ─────────────
+// `id` only has to be unique. Publishers put UUIDs or slugs there and the readable form in
+// a `label` property; taken as the reference, the id makes the register unreadable.
+{
+  const u = (n) => `_0000000${n}-aaaa-4bbb-8ccc-00000000000${n}`;
+  const cat = JSON.stringify({ catalog: { metadata: { title: "L", version: "1" }, groups: [{
+    id: u(1), title: "Configuration", props: [{ name: "label", value: "CFG" }],
+    controls: [
+      { id: u(2), title: "Labelled", props: [{ name: "label", value: "CFG.1" }, { name: "alt-identifier", value: u(2).slice(1) }] },
+      { id: "cfg-2", title: "Two labels", props: [{ name: "label", class: "zero-padded", value: "CFG-02" }, { name: "label", value: "CFG-2" }] },
+      { id: "CFG.3", title: "No label" },
+    ],
+  }] } });
+  const { items } = parseOscalCatalog(cat, "L");
+  ok("a control's label is its reference, not its id", items[0].ref_id === "CFG.1", items[0].ref_id);
+  ok("a group's label heads the category", items[0].category === "CFG Configuration", items[0].category);
+  ok("the id stays available as a property, beside the alternative", items[0].props.id === u(2) && items[0].props["alt-identifier"] === u(2).slice(1));
+  ok("of two labels the unclassed one is cited", items[1].ref_id === "CFG-2", items[1].ref_id);
+  ok("without a label the id is the reference, and not repeated", items[2].ref_id === "CFG.3" && items[2].props === undefined);
+}
+
 console.log(`\n${pass}/${pass + fail} OSCAL assertions passed · ${fail} failed`);
 process.exit(fail ? 1 : 0);

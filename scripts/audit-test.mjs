@@ -210,5 +210,64 @@ const mkLog = () => sealLog([
   ok("...and neither has an empty log", deletedRefs([], "step-1").size === 0);
 }
 
+// ── a study written outside the app, through the store's own import ─────────
+{
+  const { useStore, parseBundle, parseOscalCatalog, DEFAULT_TAXONOMY, catalogTargets } = await import(pathToFileURL(need("MOD_ST")).href);
+  const { OUTSIDE_STUDY } = await import("./outside-study.mjs");
+  const store = () => useStore.getState();
+  const fx = () => store().studies.find((s) => s.id === "fx-study");
+  const clean = (s) => s.log.every((e) => typeof e.ts === "string" && !Number.isNaN(Date.parse(e.ts)));
+
+  store().applyBundle(parseBundle(OUTSIDE_STUDY), { studiesMode: "merge", source: "outside.yaml" });
+  ok("no log entry is without a timestamp", clean(fx()), JSON.stringify(fx().log.filter((e) => !e.ts).length));
+  ok("the chain verifies and accounts for every record", verifyLog(fx().log, fx().entities).ok);
+  ok("the records are entered as imported, not as created by nobody",
+    fx().log.length === 15 && fx().log.every((e) => e.kind === "import"), fx().log.map((e) => e.kind).join());
+  ok("the closing entry says the file had no log, rather than vouching for one",
+    /no change log in the file/.test(fx().log.at(-1).comment), fx().log.at(-1).comment);
+  ok("unrated stays unrated", !("criticality" in fx().entities.find((e) => e.id === "fx-ba-pay").values));
+
+  const before = fx().log.length;
+  store().applyBundle(parseBundle(OUTSIDE_STUDY), { studiesMode: "merge", source: "outside.yaml" });
+  ok("importing it again adds only the note that it was imported", fx().log.length === before + 1, `${before} → ${fx().log.length}`);
+
+  store().applyBundle({ kind: "ebios-data", version: 2, studies: [{ id: "noid", name: "N", organization: "", scope: "",
+    entities: [{ type: "business_asset", values: { name: "Nameless" } }] }] }, { studiesMode: "merge" });
+  const noid = store().studies.find((s) => s.id === "noid");
+  ok("a record without an id is accounted for under the one it is given", verifyLog(noid.log, noid.entities).ok && clean(noid));
+
+  // ── requirements recorded under a publisher's internal identifier ─────────
+  const uuid = "_0a1b2c3d-1111-4222-8333-444455556666";
+  const fw = parseOscalCatalog(JSON.stringify({ catalog: { metadata: { title: "Invented" }, groups: [{
+    id: "_0a1b2c3d-1111-4222-8333-000000000000", title: "Configuration", props: [{ name: "label", value: "CFG" }],
+    controls: [
+      { id: uuid, title: "First", props: [{ name: "label", value: "CFG.1" }], parts: [{ name: "statement", prose: "Text." }] },
+      { id: "cfg-2", title: "Second", props: [{ name: "label", value: "CFG-2" }] },
+    ] }] } }), "x");
+  const target = catalogTargets(DEFAULT_TAXONOMY).find((t) => t.kind === "requirement");
+  const rec = (id, ref_id, framework, more = {}) => ({ id, type: target.type.key, values: { name: "R " + id, ref_id, framework, ...more } });
+  store().applyBundle({ kind: "ebios-data", version: 2, studies: [{ id: "old", name: "Old", organization: "", scope: "", entities: [
+    rec("r1", uuid, "An earlier title", { category: "_0a1b2c3d-1111-4222-8333-000000000000 Configuration", description: `mine, ${uuid}` }),
+    rec("r2", "cfg-2", "Invented"), rec("r3", "cfg-2", "Another framework"), rec("r4", "OWN.1", "House rules"),
+  ] }] }, { studiesMode: "merge" });
+  store().setActiveStudy("old");
+  const old = () => store().studies.find((s) => s.id === "old");
+  const val = (id, k = "ref_id") => old().entities.find((e) => e.id === id).values[k];
+  const [first, second] = fw.items;
+  ok("a record under the old identifier is recognised, so an import adds no duplicate",
+    target.exists([{ ...old().entities[1] }], fw, second) && !target.exists([{ ...old().entities[2] }], fw, second));
+  const n = old().log.length;
+  store().relabelRequirements(fw);
+  ok("a UUID becomes the label, whatever the framework was called then", val("r1") === "CFG.1", val("r1"));
+  ok("...and the category with it", val("r1", "category") === "CFG Configuration", val("r1", "category"));
+  ok("...while prose is left alone", val("r1", "description") === `mine, ${uuid}`);
+  ok("a short id is only read inside its own framework", val("r2") === "CFG-2" && val("r3") === "cfg-2" && val("r4") === "OWN.1");
+  ok("the change is in the log, as the system's", old().log.length === n + 2
+    && old().log.slice(n).every((e) => e.editor === "system" && e.kind === "update" && e.changes.length) && verifyLog(old().log, old().entities).ok);
+  store().relabelRequirements(fw);
+  ok("a second run finds nothing", old().log.length === n + 2);
+  ok("the relabelled record is the catalogue's", target.exists(old().entities, { ...fw, name: "Invented" }, second) && first.ref_id === "CFG.1");
+}
+
 console.log(`\n${pass}/${pass + fail} audit assertions passed · ${fail} failed`);
 process.exit(fail ? 1 : 0);
