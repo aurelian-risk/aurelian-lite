@@ -60,8 +60,18 @@ Whether a record follows from the earlier workshops is read from their links:
 | Through whom? | stakeholder → access to → supporting asset → supports → business asset |
 
 Where the three meet at one business asset, with everything on the way in scope, the path is
-supported. The tab offers the supported paths no record covers, and a completeness check
-names the records that do not follow. A direct attack answers the first two questions only.
+supported. A completeness check names the records that do not follow. A direct attack
+answers the first two questions only.
+
+The Strategic Scenarios tab lists the supported paths no record covers beside the recorded
+ones. Each can be adopted, or excluded with a reason: it is then recorded as a scenario out
+of scope, counts in no figure, is not proposed again, and stays in the log and the report.
+
+One attack can do more than one kind of damage: the data is taken, then the plant stands
+still. That is **one** strategic scenario, not two. The scenario names one feared event;
+the steps of its kill chain name the others (*Leads to*), and its gravity is that of the
+gravest. Two scenarios with the same way in and the same first steps count the attack twice,
+and the attack-paths view offers to join them.
 
 ### How dangerous a stakeholder is
 
@@ -160,6 +170,27 @@ prerequisites (*all* of them, or *any one* — a conjunction or an alternative r
 The traversal knows *where* every attempt stopped — before any measure, at which gate, by
 detection in time — and the **break-point distribution** is the most actionable output of
 the method: it answers *where does my money work* better than any single figure.
+
+### One attack, several damages
+
+Where the steps of a chain name feared events, an attempt is still one attempt: one draw of
+capability, one draw per gate. An attacker who gets past the shared steps goes on to every
+damage listed. What differs per damage:
+
+- **What it asks.** The bar of a damage is derived from the part of the chain that leads to
+  it, so a longer branch asks more than a short one.
+- **The race.** An alert that is answered ends the attack at that moment, on every branch. A
+  damage that came before it has happened, one that would have come after it has not.
+- **The loss.** Each damage done adds its own direct loss. The follow-on loss counts once
+  per attack, sized by the gravest damage it did: notification, press and lost customers
+  come with the incident, not with each of its effects.
+
+The scenario's own feared event always belongs to the list. If no step names it, it stands at
+the end of the branches that name nothing. A chain that names no damage at all is calculated
+as described above, to the last digit.
+
+Assumed, and worth knowing: the attacker pursues *all* listed damages. One that is merely
+conceivable does not belong on the chain.
 
 ## 5. What a measure does, and what it is worth
 

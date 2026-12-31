@@ -8,7 +8,7 @@ import { columnFields, fieldLabel, getType, groupDescription, groupLabel, isSetB
 import { band, logTicks, type Band } from "./viz";
 import { spreadColumn } from "./graph";
 import { PRODUCT } from "../profile";
-import { deriveInputs, meanOf } from "./quantModel";
+import { deriveInputs, meanOf, riskDamages } from "./quantModel";
 import { residualPos } from "./treatment";
 import { simulate, type QuantInputs, type QuantResult } from "./montecarlo";
 import { CALIBRATION_DOC, DEFAULT_CALIBRATION } from "./calibration";
@@ -278,16 +278,20 @@ const gapWord = (g: Gap): string => ({
 /** Records that share a pair and a feared event, printed as the one scenario they are. */
 function scenarioSection(tax: Taxonomy, study: Study): string[] {
   const m = strategicModel(tax);
-  const groups = m ? scenarioGroups(tax, study).filter((g) => g.paths.length) : [];
+  const groups = m ? scenarioGroups(tax, study).filter((g) => g.paths.length || g.excluded.length) : [];
   if (!m || !groups.length) return [];
   const name = (r: EntityRecord | undefined, t: EntityTypeDef) => (r ? cellText(recordTitle(t, r)) : "—");
-  const L = [`## ${tr("ui.scenarios.title", "Scenarios by pair and feared event")}\n`,
+  const L = [`## ${tr("ui.scenarios.title", "Scenarios by attacker and feared event")}\n`,
     `_${tr("ui.report.scenarios-lede", "One strategic scenario is one pair of risk source and objective with one feared event. Each line below it is an attack path, through one stakeholder.")}_\n`];
   for (const g of groups) {
-    const gravity = m.severityF && g.feared ? ratingLabel(g.feared, m.severityF, m.feared) : "—";
+    const gravity = m.severityF && g.gravity !== null ? scaleLabel(m.severityF, g.gravity, m.feared) : "—";
     L.push(`**${name(g.source, m.source)} → ${name(g.objective, m.objective)} → ${name(g.feared, m.feared)}** · ${tr("ui.scenarios.gravity", "Gravity")}: ${gravity}`, "");
     for (const p of g.paths) L.push(`- ${name(p.record, m.scenario)} - ${p.stakeholder ? tr("ui.scenarios.via", "via {0}").replace("{0}", name(p.stakeholder, m.stakeholder)) : tr("ui.scenarios.direct", "direct")}`
+      + (p.also.length ? ` - ${tr("ui.scenarios.also", "also leads to {0}").replace("{0}", p.also.map((e) => name(e, m.feared)).join(", "))}` : "")
       + (p.gaps.length ? ` - ${tr("ui.scenarios.not-derivable", "does not follow:")} ${p.gaps.map(gapWord).join("; ")}` : ""));
+    const why = m.scenario.fields.find((f) => f.onlySetBack);
+    for (const x of g.excluded) L.push(`- ${tr("ui.scenarios.excluded", "Excluded")}: ${name(x.record, m.scenario)} - ${x.stakeholder ? tr("ui.scenarios.via", "via {0}").replace("{0}", name(x.stakeholder, m.stakeholder)) : tr("ui.scenarios.direct", "direct")}`
+      + (why && x.record.values[why.key] ? ` - ${optionLabel(why, String(x.record.values[why.key]), m.scenario)}` : ""));
     L.push("");
   }
   return L;
@@ -464,15 +468,13 @@ function attackFlowSvg(tax: Taxonomy, study: Study): string | null {
   interface Node { id: string; title: string; sub: string }
   const sNodes = strat.map((s) => {
     const lg = [likeF && `L ${ratingLabel(s, likeF)}`, gravF && `G ${ratingLabel(s, gravF)}`].filter(Boolean).join(" · ");
-    const fe = fearedType ? get(s.values.feared_event) : undefined;
-    return { id: s.id, title: recordTitle(stratType, s), sub: lg, originId: String(s.values.risk_origin), fearedId: fe?.id };
+    return { id: s.id, title: recordTitle(stratType, s), sub: lg, originId: String(s.values.risk_origin), fearedIds: fearedType ? riskDamages(study, tax, s).map((e) => e.id) : [] };
   });
   const feared = new Map<string, Node>();
-  for (const s of sNodes) {
-    if (!s.fearedId) continue;
-    const fe = get(s.fearedId); if (!fe || !fearedType || feared.has(s.fearedId)) continue;
+  for (const id of sNodes.flatMap((s) => s.fearedIds)) {
+    const fe = get(id); if (!fe || !fearedType || feared.has(id)) continue;
     const sub = [impF && optionLabel(impF, String(fe.values[impF.key] ?? ""), fearedType), sevF && ratingLabel(fe, sevF, fearedType)].filter(Boolean).join(", ");
-    feared.set(s.fearedId, { id: s.fearedId, title: recordTitle(fearedType, fe), sub });
+    feared.set(id, { id, title: recordTitle(fearedType, fe), sub });
   }
 
   // The middle column gets one row per scenario, so the sheet used to grow with the study
@@ -501,15 +503,15 @@ function attackFlowSvg(tax: Taxonomy, study: Study): string | null {
   };
   const oIds = origins.filter((o) => shown.some((s) => s.originId === o.id)).map((o) => o.id);
   const oY = spread(oIds, oIds.map((id) => avgY(shown.filter((s) => s.originId === id).map((s) => s.id))));
-  const fIds = [...feared.keys()].filter((fid) => shown.some((s) => s.fearedId === fid));
-  const fY = spread(fIds, fIds.map((fid) => avgY(shown.filter((s) => s.fearedId === fid).map((s) => s.id))));
+  const fIds = [...feared.keys()].filter((fid) => shown.some((s) => s.fearedIds.includes(fid)));
+  const fY = spread(fIds, fIds.map((fid) => avgY(shown.filter((s) => s.fearedIds.includes(fid)).map((s) => s.id))));
 
   const p: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="ui-sans-serif,system-ui,Segoe UI,Roboto,sans-serif">`];
   p.push(`<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="14" fill="${HEX.card}" stroke="${HEX.edge}"/>`);
   const edge = (xa: number, ya: number, xb: number, yb: number) => `<path d="M${xa} ${ya} C${xa + gap * 0.6} ${ya}, ${xb - gap * 0.6} ${yb}, ${xb} ${yb}" fill="none" stroke="#b7c0cd" stroke-width="1.4"/>`;
   for (const s of shown) {                               // edges first (under boxes)
     if (oY.has(s.originId)) p.push(edge(x0 + colW, oY.get(s.originId)!, x1, sY.get(s.id)!));
-    if (s.fearedId && fY.has(s.fearedId)) p.push(edge(x1 + colW, sY.get(s.id)!, x2, fY.get(s.fearedId)!));
+    for (const id of s.fearedIds) if (fY.has(id)) p.push(edge(x1 + colW, sY.get(s.id)!, x2, fY.get(id)!));
   }
   // Both lines keep their place inside a box that may have been compressed.
   const box = (x: number, ycenter: number, n: { title: string; sub: string }, tint: string) => {
@@ -733,8 +735,10 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
     const ov = study.quant?.[op.id]?.overrides as Partial<QuantInputs> | undefined;
     const dW = deriveInputs(study, tax, op, true, cal), dWo = deriveInputs(study, tax, op, false, cal);
     const inW: QuantInputs = { ...dW.inputs, ...ov }, inWo: QuantInputs = { ...dWo.inputs, ...ov };
-    const rW = simulate(inW, 40000, dW.chain, undefined, cal.time), rWo = simulate(inWo, 40000, dWo.chain, undefined, cal.time);
+    const rW = simulate(inW, 40000, dW.chain, undefined, cal.time, dW.damages), rWo = simulate(inWo, 40000, dWo.chain, undefined, cal.time, dWo.damages);
     const lm = meanOf(inW.directImpact) + meanOf(inW.cascadingLikelihood) * meanOf(inW.cascadingImpact);
+    // With several damages the bill depends on how many of them an attack got to do.
+    const perEvent = (r: QuantResult) => (r.damages && r.lef > 0 ? r.ale.mean / r.lef : lm);
     const benefit = rWo.ale.mean - rW.ale.mean;
     const benefitPct = rWo.ale.mean > 0 ? Math.round((benefit / rWo.ale.mean) * 100) : 0;
     L.push(`### ${recordTitle(opType, op)}`);
@@ -743,10 +747,18 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
       + row("P90 / P99 (bad years)", `${esc(fmtMoney(rWo.ale.p90))} / ${esc(fmtMoney(rWo.ale.p99))}`, `${esc(fmtMoney(rW.ale.p90))} / ${esc(fmtMoney(rW.ale.p99))}`)
       + row("Loss event frequency", esc(fmtRate(rWo.lef)), esc(fmtRate(rW.lef)))
       + row("Vulnerability P(adversary > control)", fmtPct(rWo.vuln), fmtPct(rW.vuln))
-      + row("Loss magnitude / event", esc(fmtMoney(lm)), esc(fmtMoney(lm)))
+      + row("Loss magnitude / event", esc(fmtMoney(perEvent(rWo))), esc(fmtMoney(perEvent(rW))))
       + `</tbody></table>`);
     L.push(`Controls cut the mean annual loss by **${fmtMoney(benefit)}** (-${benefitPct}%).`);
     L.push("");
+    if (rW.damages) {
+      const label = (id: string) => { const e = study.entities.find((x) => x.id === id), t = e && getType(tax, e.type); return e && t ? recordTitle(t, e) : id; };
+      const wo = (id: string) => rWo.damages?.items.find((x) => x.id === id)?.perYear ?? 0;
+      L.push(`<table class="qt-tbl"><thead><tr><th>${esc(tr("ui.damages.title", "What one attack does"))}</th><th class="num">Per year<br>(no controls)</th><th class="num">Per year<br>(with controls)</th><th class="num">Mean annual loss<br>(with controls)</th></tr></thead><tbody>`
+        + rW.damages.items.map((x) => `<tr><td>${esc(label(x.id))}</td><td class="num">${esc(fmtRate(wo(x.id)))}</td><td class="num">${esc(fmtRate(x.perYear))}</td><td class="num">${esc(fmtMoney(x.loss))}</td></tr>`).join("")
+        + `<tr><td>${esc(tr("ui.damages.follow-on", "Follow-on loss, once per attack"))}</td><td></td><td></td><td class="num">${esc(fmtMoney(rW.damages.followOn))}</td></tr></tbody></table>`);
+      L.push("");
+    }
     // What became of the attempts, not how much of the chain is "covered". A measure
     // stops an attacker at the step it acts on, or catches him on the way, or does
     // neither and reduces the loss instead - an averaged coverage figure cannot say which,
@@ -788,7 +800,7 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
     L.push("");
     // Which assumption the figure hangs on. A report that gives a number without saying
     // where it is fragile invites more confidence than the number earns.
-    const sens = sensitivityOf(inW, dW.chain);
+    const sens = sensitivityOf(inW, dW.chain, undefined, undefined, undefined, dW.damages);
     if (sens.swings.length) {
       const stepName = (id: string) => { const st = study.entities.find((e) => e.id === id); const t = st && getType(tax, st.type); return st && t ? recordTitle(t, st) : id.slice(0, 8); };
       const nameOf = (k: string) => k.startsWith("step:") ? `gate at ${stepName(k.slice(5))}` : FACTOR_NAME[k as keyof QuantInputs];
@@ -1612,7 +1624,7 @@ export function quantLlmMarkdown(tax: Taxonomy, study: Study): string {
     const ov = study.quant?.[op.id]?.overrides as Partial<QuantInputs> | undefined;
     const dW = deriveInputs(study, tax, op, true, cal), dWo = deriveInputs(study, tax, op, false, cal);
     const inW: QuantInputs = { ...dW.inputs, ...ov }, inWo: QuantInputs = { ...dWo.inputs, ...ov };
-    const rW = simulate(inW, 40000, dW.chain, undefined, cal.time), rWo = simulate(inWo, 40000, dWo.chain, undefined, cal.time);
+    const rW = simulate(inW, 40000, dW.chain, undefined, cal.time, dW.damages), rWo = simulate(inWo, 40000, dWo.chain, undefined, cal.time, dWo.damages);
     const rs = dW.refs.riskSource, fe = dW.refs.fearedEvent, strat = dW.refs.strategic;
     const lab = (rec: EntityRecord | undefined, key: string) => {
       if (!rec) return "—";
@@ -1624,7 +1636,15 @@ export function quantLlmMarkdown(tax: Taxonomy, study: Study): string {
     P(`### ${recordTitle(opType!, op)}`, "");
     P(`- Risk: ${strat ? recordTitle(getType(tax, strat.type)!, strat) : "—"}`);
     P(`- Actor: ${rs ? recordTitle(getType(tax, rs.type)!, rs) : "—"} — category ${String(rs?.values.category ?? "not set")}, capability ${lab(rs, "capability")}, resources ${lab(rs, "resources")}, activity ${lab(rs, "activity")}, relevance ${lab(rs, "relevance")}`);
-    P(`- Feared event: ${fe ? recordTitle(getType(tax, fe.type)!, fe) : "—"} — severity ${lab(fe, "severity")}`);
+    if (dW.damages) {
+      P(`- One attack, ${dW.damages.items.length} damage(s), gravest first; an attacker who gets through does every one he is not stopped short of:`);
+      for (const d of dW.damages.items) {
+        const e = study.entities.find((x) => x.id === d.id);
+        const at = d.steps.map((k) => dW.chain?.[k]?.id).map((id) => dW.coverage.steps.find((x) => x.step.id === id)?.step).filter((x): x is EntityRecord => !!x);
+        P(`  - ${e ? recordTitle(getType(tax, e.type)!, e) : d.id} — severity ${lab(e, "severity")}, at ${at.map((x) => recordTitle(getType(tax, x.type)!, x)).join(" / ") || "the end of the chain"}; ${n2(rW.damages?.items.find((x) => x.id === d.id)?.perYear ?? 0)}/yr with measures, ${n2(rWo.damages?.items.find((x) => x.id === d.id)?.perYear ?? 0)}/yr without`);
+      }
+      P(`- The direct losses add up; the follow-on loss counts once per attack, sized by the gravest damage done.`);
+    } else P(`- Feared event: ${fe ? recordTitle(getType(tax, fe.type)!, fe) : "—"} — severity ${lab(fe, "severity")}`);
     P(`- Analyst ratings on this scenario: likelihood ${lab(op, "likelihood")}, difficulty ${lab(op, "difficulty")} (difficulty is NOT read where a chain is modelled; likelihood is never read — it is only cross-checked)`, "");
 
     const fr = dW.frequency;

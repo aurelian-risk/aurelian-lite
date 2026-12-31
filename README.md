@@ -75,7 +75,8 @@ control that mitigates it.
 </div>
 
 - **MITRE ATT&CK® kill-chain builder** - arrange attack steps onto tactic lanes to describe how
-  an operation unfolds.
+  an operation unfolds. One attack can do
+  several kinds of damage; the chain forks and is counted once.
 - **Attack-path projection** - every kill chain of the study drawn onto the assets it converges
   on, with **choke points** marked: assets more than one chain has to pass through, where a
   single control mitigates several scenarios at once.

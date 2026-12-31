@@ -13,7 +13,7 @@
 // "within what the study already says is plausible, what matters" - not "what if the
 // world were different". Nothing here is a second model: the same engine, the same
 // chain, the same seed for every run.
-import { simulate, type ChainStep, type Pace, type QuantInputs, type Range } from "./montecarlo";
+import { simulate, type ChainStep, type DamageSet, type Pace, type QuantInputs, type Range } from "./montecarlo";
 
 export interface Swing {
   /** Which factor: an input key, or `step:<id>` for one gate on the chain. */
@@ -55,8 +55,8 @@ const INPUT_KEYS: (keyof QuantInputs)[] = [
  *  ordering of swings is stable long before the fourth digit of any of them is. The
  *  noise figure says how stable. */
 export function sensitivityOf(inputs: QuantInputs, chain: ChainStep[] | undefined, iterations = 12000,
-  seed = 0x9e3779b9, pace?: Pace): Sensitivity {
-  const run = (inp: QuantInputs, ch: ChainStep[] | undefined, s = seed) => simulate(inp, iterations, ch, s, pace).ale.mean;
+  seed = 0x9e3779b9, pace?: Pace, damages?: DamageSet): Sensitivity {
+  const run = (inp: QuantInputs, ch: ChainStep[] | undefined, s = seed) => simulate(inp, iterations, ch, s, pace, damages).ale.mean;
   const base = run(inputs, chain);
   const noise = Math.abs(run(inputs, chain, seed ^ 0x5bd1e995) - base);
   const swings: Swing[] = [];

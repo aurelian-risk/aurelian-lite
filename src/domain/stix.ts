@@ -49,6 +49,40 @@ export function extId(o: StixObject): string | null {
   return o.external_references?.find((r) => r.source_name === "mitre-attack" && r.external_id)?.external_id ?? null;
 }
 
+/** Where an object's own number is written: an external reference of one source, or a
+ *  property of the publisher's. */
+export type IdSource = { ref: string } | { prop: string };
+export const idFrom = (o: StixObject, s: IdSource): string | null => {
+  const v = "prop" in s ? o[s.prop] : o.external_references?.find((r) => r.source_name === s.ref && r.external_id)?.external_id;
+  return typeof v === "string" && v ? v : null;
+};
+
+/** Every place these objects carry a number, best first: ATT&CK's, a publisher's own
+ *  `x_…_id`, then any other reference. Within a rank, the one most objects have. */
+export function idSources(objs: StixObject[]): { source: IdSource; count: number }[] {
+  const n = new Map<string, { source: IdSource; count: number }>();
+  const add = (k: string, source: IdSource) => { const e = n.get(k) ?? { source, count: 0 }; e.count++; n.set(k, e); };
+  for (const o of objs) {
+    for (const s of new Set((o.external_references ?? []).filter((r) => r.external_id).map((r) => r.source_name))) add("ref:" + s, { ref: s });
+    for (const k of Object.keys(o)) if (/^x_.*_id$/.test(k) && typeof o[k] === "string" && o[k]) add("prop:" + k, { prop: k });
+  }
+  const rank = (s: IdSource) => ("ref" in s ? (s.ref === "mitre-attack" ? 0 : 2) : 1);
+  return [...n.values()].sort((a, b) => rank(a.source) - rank(b.source) || b.count - a.count);
+}
+/** The one to read by default: it has to number most of the objects. A CVE or CWE beside a
+ *  control says what it is about, not what it is called. */
+export function ownIdSource(objs: StixObject[]): IdSource | null {
+  return idSources(objs).find((s) => s.count * 2 >= objs.length && !("ref" in s.source && /^(cve|cwe)$/i.test(s.source.ref)))?.source ?? null;
+}
+
+/** The number an object is cited by: ATT&CK's, or the publisher's own. */
+export function ownId(o: StixObject): string | null {
+  const x = extId(o);
+  if (x) return x;
+  const k = Object.keys(o).find((p) => /^x_.*_id$/.test(p) && typeof o[p] === "string" && o[p]);
+  return k ? String(o[k]) : null;
+}
+
 /** Properties whose values are object ids: the relationships STIX embeds rather than
  *  writing as relationship objects. */
 const REF_PROPS = ["object_refs", "sighting_of_ref", "where_sighted_refs", "observed_data_refs",
@@ -153,10 +187,38 @@ export function reach(ix: StixIndex, rootId: string, wanted: (type: string) => b
   return out;
 }
 
+/** The ways from a set of objects to those that become something, each way told apart: "→
+ *  relates-to vulnerability, ← mitigates course-of-action" and the same by the detour over
+ *  a parent are two answers, and which of them holds is the analyst's to say. A way never
+ *  turns straight back over the relation it came by - that leads from a threat to
+ *  everything else it threatens, and from there to the whole bundle. */
+export interface Way { key: string; steps: { rel: string; dir: "out" | "in"; type: string }[]; items: StixObject[] }
+export function ways(ix: StixIndex, starts: string[], wanted: (type: string) => boolean, maxDepth = 3): Way[] {
+  const from = new Set(starts);
+  let frontier: Way[] = [{ key: "", steps: [], items: starts.map((id) => ix.objects.get(id)).filter((o): o is StixObject => !!o) }];
+  const out: Way[] = [];
+  for (let d = 0; d < maxDepth && frontier.length; d++) {
+    const next = new Map<string, { way: Way; seen: Set<string> }>();
+    for (const f of frontier) {
+      const last = f.steps[f.steps.length - 1];
+      for (const o of f.items) for (const h of hops(ix, o.id)) {
+        if (last && h.rel === last.rel && h.dir !== last.dir) continue;
+        const key = `${f.key}/${h.dir}:${h.rel}:${h.type}`;
+        const e = next.get(key) ?? { way: { key, steps: [...f.steps, { rel: h.rel, dir: h.dir, type: h.type }], items: [] }, seen: new Set<string>() };
+        for (const x of h.items) if (!e.seen.has(x.id) && !from.has(x.id)) { e.seen.add(x.id); e.way.items.push(x); }
+        next.set(key, e);
+      }
+    }
+    frontier = [...next.values()].map((e) => e.way).filter((w) => w.items.length);
+    out.push(...frontier.filter((w) => wanted(w.steps[w.steps.length - 1].type)));
+  }
+  return out;
+}
+
 /** A readable name for any object: its name, its ATT&CK id and name, its pattern, its
  *  type and a short id - never nothing. */
 export function labelOf(o: StixObject): string {
-  const x = extId(o);
+  const x = ownId(o);
   if (o.name) return x ? `${x} ${o.name}` : o.name;
   if (typeof o.pattern === "string") return o.pattern.slice(0, 60);
   if (typeof o.value === "string") return o.value;
@@ -192,7 +254,7 @@ export type FieldSource =
   | { from: "label" }
   /** A description built from several properties, each under a caption; empty ones are
    *  left out. `aliases`, `goals`, the ATT&CK id and the description are the usual set. */
-  | { from: "compose"; parts: { caption?: string; path: string }[] }
+  | { from: "compose"; parts: { caption?: string; path: string }[]; id?: string }
   /** The tactics of an attack-pattern, first one or all. */
   | { from: "tactics"; pick?: "first" | "all" }
   /** The technique as the kill-chain step stores it, read through to what ATT&CK calls
@@ -207,6 +269,9 @@ export interface StixRule {
   /** Which entity type it becomes. */
   entityType: string;
   fields: Record<string, FieldSource>;
+  /** The object is an entry of a published catalogue: its record is written the way a
+   *  catalogue import writes one, and `fields` is empty. See stixcatalog.ts. */
+  catalog?: boolean;
   /** A word for the panel: what this projection is. */
   note?: string;
 }
@@ -218,6 +283,8 @@ export interface Projected {
   /** Fields the rule could not fill: the property was absent, or the value was outside
    *  the vocabulary. Listed, not silently blank. */
   gaps: { field: string; why: string }[];
+  /** The study already holds this catalogue entry; it is shown and not written. */
+  held?: boolean;
 }
 
 /** A record id that is a function of the STIX id, so importing the same object twice
@@ -249,6 +316,9 @@ export function project(ix: StixIndex, o: StixObject, rule: StixRule): Projected
       }
       case "compose": {
         const parts = src.parts.map((p) => { const v = get(o, p.path); const s = Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v); return s ? (p.caption ? `${p.caption}: ${s}` : s) : ""; }).filter(Boolean);
+        // `id` captions the publisher's own number, where ATT&CK's is not already elsewhere.
+        const own = src.id && !extId(o) ? ownId(o) : null;
+        if (own) parts.push(`${src.id}: ${own}`);
         if (parts.length) values[field] = parts.join("\n\n"); else gaps.push({ field, why: "nothing to compose" });
         break;
       }
@@ -353,7 +423,9 @@ export function buckets(objs: StixObject[], tacticOrder: readonly string[], cap 
   const out: Bucket[] = [];
   for (let i = 0; i < sorted.length; i += size) {
     const items = sorted.slice(i, i + size);
-    const a = labelOf(items[0]).slice(0, 2), b = labelOf(items[items.length - 1]).slice(0, 2);
+    // Numbered objects are cut by number: their first letters are all the same.
+    const tag = (o: StixObject) => ownId(o) ?? labelOf(o).slice(0, 2);
+    const a = tag(items[0]), b = tag(items[items.length - 1]);
     out.push({ key: "abc:" + i, label: `${a} – ${b}`, items });
   }
   return out;
@@ -373,7 +445,7 @@ export function searchStix(ix: StixIndex, query: string, limit = 200): { type: s
   let n = 0;
   for (const o of ix.objects.values()) {
     if (o.type === "relationship" || o.revoked || o.x_mitre_deprecated) continue;
-    const id = (extId(o) ?? "").toLowerCase();
+    const id = (ownId(o) ?? "").toLowerCase();
     const name = String(o.name ?? "").toLowerCase();
     const fields: [string, string][] = [
       ["id", id], ["name", name],

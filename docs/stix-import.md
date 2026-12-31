@@ -39,6 +39,14 @@ names, ATT&CK ids, aliases, sectors, tactics, description text - grouped by type
 a name that starts with the query first; a hit opens straight to its object. A relation
 runs both ways, so an object already open in a column further left is not opened again:
 its row says *◂ open in column n* and leads there. A column with nothing to choose says so.
+**Starting points.** An object that becomes nothing itself carries a round mark where the
+box would be, and every object's card has one. Marked objects are starting points: the
+tray lists the ways from them to everything that becomes a record, up to three relations
+long, each with its count - *relates-to → vulnerability ← mitigates course-of-action 17* -
+and one press chooses what a way leads to. A detour, over a parent or a child of a starting
+point, is a way of its own, because whether it applies is a decision. A way never turns
+straight back over the relation it came by.
+
 The tray at the foot appears as things are chosen: the chips (press one to open it, × to
 leave it out), what they become, and only the workshops that gain something.
 
@@ -85,6 +93,7 @@ value comes from (`src/profile/ebios/stix.ts`):
 | `attack-pattern` | kill-chain step | under its first tactic; the technique read through to what ATT&CK calls it now when the feed names a revoked one; a feed's own technique without an ATT&CK id is kept by name |
 | `campaign` | operational scenario | the shell; its steps are the techniques chosen with it, in tactic order |
 | `course-of-action` | security measure | preventive, recommended, carrying its `M####` so the technique-fit checks read it |
+| `course-of-action`, read as a catalogue | requirement | see below |
 | `malware`, `tool`, `indicator`, `identity`, `report`, `sighting`, … | not mapped | named in the dialog with why |
 
 Every field the rule could not fill is a marked gap - *sophistication not given*, *choose
@@ -92,6 +101,27 @@ the scenario these steps belong to* - and every field is editable before the rev
 selection of techniques does not become a chain by itself: steps attach to the scenario
 you choose (an existing one, or the campaign in the selection) and take the tactic order as
 a proposal; which of them an attacker walks, and in what order, is yours to decide.
+
+## A catalogue published as STIX
+
+Some control sets are published as STIX: ATT&CK's mitigations and CAPEC, for example. In the
+column of `course-of-action`, and again on the landing, *Security Measure | Catalogue*
+chooses the reading. As a catalogue each object is a requirement of one framework, out of
+scope until taken up, and a measure can fulfil it. Three things STIX has no field for are
+proposed and can be changed:
+
+- **Framework**: the bundle's collection object, else the namespace of the publisher's
+  properties (`x_example_devices_…` reads *Example Devices*), else the author. Where at least half
+  of a framework's requirements in the study stand in this catalogue with the same
+  reference and title, its name is used.
+- **Reference**: ATT&CK's id, else the publisher's `x_…_id`, else another external
+  reference.
+- **Category**: a property that sorts the objects into a few groups, a maturity for example.
+
+The description carries the text, what the control mitigates and the publisher's remaining
+properties. A requirement the study holds under the same framework and reference is left
+out, whichever format it came from - an OSCAL edition of the same catalogue included.
+Nothing of these catalogues is bundled; their licences are the publishers'.
 
 ## Repeating an import
 

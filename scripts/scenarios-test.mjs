@@ -5,7 +5,7 @@
 //
 // Run: npm run test:scenarios
 import { pathToFileURL } from "node:url";
-import { OUTSIDE_STUDY } from "./outside-study.mjs";
+import { OUTSIDE_STUDY, SIBLINGS } from "./outside-study.mjs";
 
 const need = (n) => { const v = process.env[n]; if (!v) { console.error(`set ${n}`); process.exit(2); } return v; };
 const X = await import(pathToFileURL(need("MOD")).href);
@@ -92,6 +92,23 @@ const m = X.strategicModel(tax);
   ok("an unrated scale is no rating in the report", !/negligible/.test(X.reportMarkdown(tax, fx).replace(/<svg[\s\S]*?<\/svg>/g, "")));
 }
 
+// ── a path decided against ──────────────────────────────────────────────────
+{
+  const leave = (values) => { const st = clone(fx); st.entities.push({ id: "out", type: "strategic_scenario",
+    values: { name: "Left out", risk_origin: "fx-ro-crime", target_objective: "fx-to-ransom", stakeholder: "fx-sh-cloud", feared_event: "fx-fe-stop", scope: "out of scope", scope_reason: "rejected", ...values } }); return st; };
+  const st = leave({}), out = (s) => X.scenarioGroups(tax, s).flatMap((g) => g.excluded.map((e) => e.record.id)).join();
+  ok("a scenario out of scope is an excluded path and not proposed again", out(st) === "out" && !X.openCandidates(tax, st).length && X.openCandidates(tax, fx).length === 1);
+  ok("...the report names it with its reason", /- Excluded: Left out - via .* - rejected/.test(X.reportMarkdown(tax, st)));
+  ok("excluded for another event leaves this one open", X.openCandidates(tax, leave({ feared_event: "fx-fe-leak" })).length === 1);
+  const both = leave({}); both.entities.push({ id: "in", type: "strategic_scenario", values: { ...both.entities.at(-1).values, scope: "in scope" } });
+  ok("a scenario in scope outweighs one out of it", out(both) === "" && X.scenarioGroups(tax, both).some((g) => g.paths.some((p) => p.record.id === "in")));
+  const one2 = X.parseBundle(SIBLINGS).studies[0];
+  Object.assign(one2.entities.find((e) => e.id === "fs-a3").values, { leads_to: ["fs-fe-leak", "fs-fe-stop"] });
+  one2.entities = one2.entities.filter((e) => e.id !== "fs-ss-2");
+  for (const e of one2.entities) if (["fs-ss-1", "fs-op-1", "fs-a1", "fs-a2", "fs-a3"].includes(e.id)) e.values.scope = "out of scope";
+  ok("an attack with two damages taken out is proposed for neither", !X.openCandidates(tax, one2).length);
+}
+
 // ── the sample study, gaps documented ───────────────────────────────────────
 {
   const study = X.makeSampleStudy();
@@ -143,6 +160,46 @@ const m = X.strategicModel(tax);
     t.fields.every((f) => now.entityTypes.find((x) => x.key === t.key).fields.some((x) => x.key === f.key))));
   ok("...and none of them is required", tax.entityTypes.every((t) => t.fields.every((f) => !f.required || old.entityTypes.find((x) => x.key === t.key).fields.some((x) => x.key === f.key))));
   ok("the derivation works on the migrated taxonomy too", X.scenarioCandidates(now, fx).length === 2 && !!X.strategicModel(now).objectiveF);
+}
+
+// ── two scenarios that are one attack ───────────────────────────────────────
+{
+  const st = Object.assign(X.parseBundle(SIBLINGS).studies[0], { quantScenarios: ["fs-op-2"] }), ids = (l) => l.map((e) => e.id).sort().join();
+  const pair = X.mergeCandidates(st, tax);
+  ok("scenarios with the same way in and another damage are found", pair.length === 1 && pair[0].shared === 2 && pair[0].keep.id === "fs-op-1", JSON.stringify(pair.map((x) => x.shared)));
+  const other = clone(st); other.entities.find((e) => e.id === "fs-ss-2").values.stakeholder = null;
+  ok("...not where they come in another way", X.mergeCandidates(other, tax).length === 0);
+  const late = clone(st); late.entities.find((e) => e.id === "fs-b1").values.technique = "T1190 Exploit Public-Facing Application";
+  ok("...nor where only a later step is alike", X.mergeCandidates(late, tax).length === 0);
+
+  let n = 0;
+  const before = JSON.stringify(st), plan = X.mergePlan(st, tax, "fs-op-1", "fs-op-2", () => `new-${++n}`, "2026-01-01T00:00:00.000Z");
+  ok("the plan changes nothing by itself", JSON.stringify(st) === before);
+  ok("the shared steps stay once, the rest comes along", ids(plan.shared) === "fs-a1,fs-a2" && plan.add.length === 1 && plan.add[0].values.name === "Encrypt the disks");
+  const now = X.applyPlan(st, plan), get = (id) => now.entities.find((e) => e.id === id);
+  ok("the new step follows the kept chain", plan.add[0].values.predecessors.join() === "fs-a2" && plan.add[0].values.operational_scenario === "fs-op-1");
+  ok("a chain read in step order has its order written down", get("fs-a2").values.predecessors.join() === "fs-a1" && get("fs-a3").values.predecessors.join() === "fs-a2");
+  ok("both damages are named where they happen", get("fs-a3").values.leads_to.join() === "fs-fe-leak" && plan.add[0].values.leads_to.join() === "fs-fe-stop");
+  ok("measures of the second chain act on the joined one", get("fs-m-1").values.covers.includes("fs-a1") && get("fs-m-2").values.covers.includes("new-1") && ids(plan.extended) === "fs-m-1,fs-m-2");
+  ok("the risk is as grave as its worst damage", get("fs-ss-1").values.gravity === 4);
+  ok("the second scenario leaves with what hangs on it, the measures stay", [...plan.retire].sort().join() === "fs-b1,fs-b2,fs-b3,fs-op-2,fs-ss-2,fs-t-2", plan.retire.join());
+
+  const done = clone(now); for (const e of done.entities) if (plan.retire.includes(e.id)) e.values.scope = "out of scope";
+  ok("the joined attack is quantified where either was", done.quantScenarios.join() === "fs-op-1");
+  ok("one risk now leads to both", ids(X.riskDamages(done, tax, done.entities.find((e) => e.id === "fs-ss-1"))) === "fs-fe-leak,fs-fe-stop");
+  ok("...and is not offered again", X.mergeCandidates(done, tax).length === 0);
+  const groups = X.scenarioGroups(tax, done);
+  ok("the second damage is no longer a candidate through that stakeholder", !groups.some((g) => g.open.some((c) => c.feared.id === "fs-fe-stop")) && groups.some((g) => g.paths.some((p) => p.also.some((e) => e.id === "fs-fe-stop"))));
+  const failing = (id, study) => X.lintStudy(tax, study).find((k) => k.id === id).affected.map((e) => e.id).join();
+  ok("a feared event only a chain names is in use", failing("feared-unused", done) === "");
+  ok("a gravity that matches the worst damage passes", failing("gravity-below-damage", done) === "");
+  done.entities.find((e) => e.id === "fs-ss-1").values.gravity = 2;
+  ok("...a lower one is named", failing("gravity-below-damage", done) === "fs-ss-1");
+  const md = X.reportMarkdown(tax, done);
+  ok("the report lists each damage with its frequency", /What one attack does/.test(md) && /also leads to Bottling line stands still/.test(md));
+
+  const back = X.mergePlan(st, tax, "fs-op-2", "fs-op-1", () => `x-${++n}`, "2026-01-01T00:00:00.000Z");
+  ok("it works the other way round", back.add.length === 1 && back.add[0].values.name === "Copy the orders" && back.add[0].values.predecessors.join() === "fs-b2");
 }
 
 console.log(`\n${pass}/${pass + fail} workshop-3 assertions passed · ${fail} failed`);

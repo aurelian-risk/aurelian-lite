@@ -37,7 +37,7 @@ export function ThreatActorRadar({ study, actorType, color }: { study: Study; ac
       <div className="panel-head">
         <h3>{tr('ui.threatactorradar.threat-landscape', 'Threat landscape')}</h3>
         <span className="spacer" />
-        <span className="hint">actors compared across EBIOS rating scores</span>
+        <span className="hint">{tr("ui.chart.compare", "actors compared across EBIOS rating scores")}</span>
       </div>
       <div className="panel-body chart-center">
         <RadarChart axisLabels={axisLabels} series={series} accent={color} />

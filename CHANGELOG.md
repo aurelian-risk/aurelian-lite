@@ -5,6 +5,39 @@ All notable changes to Aurelian Lite are documented here. The format is based on
 [Semantic Versioning](https://semver.org/). Each released version is also published as a
 downloadable single-file build under [Releases](https://github.com/aurelian-risk/aurelian-lite/releases).
 
+## [1.7.0] — 2026-12-31
+
+One attack with several damages, controls from STIX as a catalogue, and a new interface.
+Taxonomy schema 10; earlier studies are read and upgraded in place, and a study that names
+no further damages keeps its figures.
+
+### Added
+- **One attack, several damages.** A kill-chain step names the feared events it *leads to*;
+  the chain forks, or one damage comes before another. An attempt runs the chain once. Each
+  damage has its own bar and its own steps to get past, direct losses add up, the follow-on
+  loss counts once per attack. The quantification and the report list each damage with its
+  share of successful attacks, its frequency and its mean annual loss.
+- **Joining scenarios.** Operational scenarios that begin with the same steps and end in
+  different damage are offered to be joined into one attack, with the consequences listed
+  first. The second scenario goes out of scope; nothing is deleted.
+- **Excluding a proposed attack path** with a reason. It is recorded as a scenario out of
+  scope, stays in the log and the report and is not proposed again.
+- **Controls from STIX as a catalogue.** Objects of a STIX bundle are read as requirements
+  with framework, reference and category, or as measures. From chosen starting points the
+  relationships lead to everything that becomes a record, with a count. Requirements the
+  study already holds are recognised by their reference.
+- A check on risks rated below the gravest damage their kill chain names.
+
+### Changed
+- **New interface**: paper and ink colours in a light and a dark theme, light by default;
+  the risk matrix and the threat map with numbered marks beside a readable list; loss
+  curves, calibration, radar and graph with full names; layouts from 390 px width up.
+- The German interface keeps the EBIOS RM terms, among them feared event, stakeholder and
+  risk source, in English.
+- Text in tables, chains and diagrams can be selected and copied.
+- Strategic scenarios can be filtered by recorded, in need of review and suggested; a scenario
+  names the further damages it leads to.
+
 ## [1.6.0] — 2026-12-30
 
 Workshop 3 as EBIOS RM describes it, and ratings nobody gave no longer shown as given.

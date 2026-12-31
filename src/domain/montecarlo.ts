@@ -113,6 +113,41 @@ export interface ChainStep {
   group?: string;
 }
 
+/** One damage an attack can do, where its chain names more than one (or names one before
+ *  its end). Everything up to a damage is shared with the others: one attempt, one
+ *  capability draw, one draw per gate. */
+export interface Damage {
+  /** The feared event. */
+  id: string;
+  /** The steps that bring it about, as indices into the chain. Any one suffices. */
+  steps: number[];
+  /** How far the bar for THIS damage lies above the scenario's, which is the bar of the
+   *  least demanding one: a longer branch asks more of the attacker than a short one. */
+  above: number;
+  /** Its own loss, and its share of the scenario's. The own range is drawn as long as the
+   *  scenario's factor stands as derived; once that is overridden or pinned, the share of it. */
+  direct: Range; share: number;
+  /** Follow-on loss if this is the worst damage done. */
+  follow: Range; followLoss: Range;
+}
+export interface DamageSet {
+  /** Gravest first. */
+  items: Damage[];
+  /** The three factors as derived, to tell an override from the derivation. */
+  derived: Pick<QuantInputs, "directImpact" | "cascadingLikelihood" | "cascadingImpact">;
+}
+
+/** What became of each damage. Shares are of the attacks that did any. */
+export interface DamageResult {
+  items: { id: string; perYear: number; share: number; loss: number }[];
+  /** Attacks that did every listed damage. */
+  all: number;
+  /** Attacks that did some damage and were kept from the rest. */
+  partly: number;
+  /** Follow-on loss per year. Counted once per attack, so it belongs to no single damage. */
+  followOn: number;
+}
+
 /** How the attacker's pace follows capability: multipliers anchored at the rating
  *  levels, read at the attempt's own capability draw. Passed with the chain, because it
  *  belongs to the traversal and not to any one step. */
@@ -144,6 +179,8 @@ export interface QuantResult {
    *  caught with that much to spare, negative = too late by that much. Null when no
    *  attempt was seen. */
   raceMargin: number | null;
+  /** Present where the chain names its damages. */
+  damages?: DamageResult;
 }
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -218,8 +255,93 @@ function poisson(rand: () => number, lambda: number): number {
 /** Run the simulation. Deterministic for a given (inputs, iterations, chain, seed).
  *  Without a `chain` the attempt is decided by the scenario baseline alone - the
  *  behaviour for taxonomies that do not model kill chains at all. */
+interface Attack {
+  /** The damages done, one bit each. */
+  done: number;
+  /** The step the attempt ended at when it did none, -1 where nothing stopped it. */
+  stoppedAt: number;
+  seen: boolean; caught: boolean;
+  /** Days between containment and the first damage still ahead when it was seen. */
+  margin: number | null;
+}
+
+/** One attempt through a chain that names its damages.
+ *
+ *  The gates are those of the plain walk. The race differs, because there is no single
+ *  objective to run to: the first alert that is answered sets a moment after which the
+ *  attacker does nothing further, on any branch, and a damage occurs if its step comes
+ *  before that. So one damage may be done and the next prevented. On a chain with one
+ *  damage at its end this is the plain walk's race, told by the clock instead of by the
+ *  time remaining. */
+function attackWalker(rand: () => number, inp: QuantInputs, steps: ChainStep[] | null, dm: Damage[],
+  speedAt: (adv: number) => number): (adv: number, ctl: number) => Attack {
+  const n = steps?.length ?? 0;
+  const at = new Float64Array(n), open = new Uint8Array(n);
+  const watched = !!steps?.some((s) => s.interrupt > 0 && s.detect);
+  const groups = steps ? [...new Set(steps.map((s) => s.group).filter((g): g is string => !!g))] : [];
+  const gix = steps ? steps.map((s) => (s.group ? groups.indexOf(s.group) : -1)) : [];
+  const gT = new Float64Array(groups.length), gU = new Float64Array(groups.length), gD = new Float64Array(groups.length);
+  const UNIT: Range = { min: 0, mode: 0.5, max: 1 };
+  const order = Array.from({ length: n }, (_, i) => i);
+  return (adv, ctl) => {
+    if (!steps) {
+      let bits = 0;
+      dm.forEach((d, k) => { if (adv > ctl + d.above) bits |= 1 << k; });
+      return { done: bits, stoppedAt: -1, seen: false, caught: false, margin: null };
+    }
+    for (let g = 0; g < groups.length; g++) { gT[g] = pert(rand, UNIT); gU[g] = rand(); gD[g] = -1; }
+    const speed = watched ? speedAt(adv) : 1;
+    let held = -1;
+    for (let s = 0; s < n; s++) {
+      const st = steps[s], any = st.join === "any";
+      let go = true, t = 0;
+      if (st.preds.length) {
+        t = any ? Infinity : 0; go = !any;
+        for (const p of st.preds) {
+          if (any) { if (open[p]) { go = true; t = Math.min(t, at[p]); } }
+          else if (!open[p]) go = false; else t = Math.max(t, at[p]);
+        }
+      }
+      if (go && st.gate) {
+        const r = clamp01(gix[s] < 0 ? draw(rand, st.gate) : st.gate.min + gT[gix[s]] * (st.gate.max - st.gate.min));
+        if (adv <= r) { go = false; held = s; }
+      }
+      open[s] = go ? 1 : 0;
+      at[s] = go ? t + (watched ? Math.max(0, draw(rand, st.duration)) * speed : 0) : Infinity;
+    }
+    // In the order things happen: a step the attacker no longer reaches raises no alert.
+    let stop = Infinity, stopper = -1, seen = false;
+    if (watched) {
+      const respond = Math.max(0, draw(rand, inp.respondDays ?? { min: 1, mode: 4, max: 20, dist: "lognormal" }));
+      order.sort((a, b) => at[a] - at[b] || a - b);
+      for (const s of order) {
+        if (!open[s] || at[s] >= stop) break;
+        const st = steps[s], g = gix[s];
+        if (!(st.interrupt > 0) || !st.detect || (g < 0 ? rand() : gU[g]) >= st.interrupt) continue;
+        let detect: number;
+        if (g < 0) detect = Math.max(0, draw(rand, st.detect));
+        else { if (gD[g] < 0) gD[g] = Math.max(0, draw(rand, st.detect)); detect = gD[g]; }
+        seen = true;
+        if (at[s] + detect + respond < stop) { stop = at[s] + detect + respond; stopper = s; }
+      }
+    }
+    const firstSeen = stopper >= 0 ? at[stopper] : 0;
+    let bits = 0, prevented = false, ahead = Infinity;
+    dm.forEach((d, k) => {
+      if (adv <= ctl + d.above) return;                // this branch asks more than he has
+      let when = Infinity;
+      for (const s of d.steps) if (open[s]) when = Math.min(when, at[s]);
+      if (when === Infinity) return;
+      if (when > firstSeen) ahead = Math.min(ahead, when);
+      if (when <= stop) bits |= 1 << k; else prevented = true;
+    });
+    return { done: bits, stoppedAt: bits ? -1 : prevented ? stopper : held, seen, caught: prevented,
+      margin: seen && ahead < Infinity ? ahead - stop : null };
+  };
+}
+
 export function simulate(inp: QuantInputs, iterations = 50000, chain?: ChainStep[], seed = 0x9e3779b9,
-  pace: Pace = { capabilitySpeed: [1, 1, 1, 1] }): QuantResult {
+  pace: Pace = { capabilitySpeed: [1, 1, 1, 1] }, damages?: DamageSet): QuantResult {
   const rand = mulberry32(seed);
   const losses = new Float64Array(iterations);
   const steps = chain?.length ? chain : null;
@@ -247,6 +369,16 @@ export function simulate(inp: QuantInputs, iterations = 50000, chain?: ChainStep
   const groupT = new Float64Array(groups.length), groupU = new Float64Array(groups.length), groupD = new Float64Array(groups.length);
   const UNIT: Range = { min: 0, mode: 0.5, max: 1 };
   const breakCount = steps ? new Float64Array(steps.length) : null;
+  const dm = damages?.items.length ? damages.items : null;
+  const attack = dm ? attackWalker(rand, inp, steps, dm, speedAt) : null;
+  const done: number[] = [];                           // per loss event: which damages, as bits
+  const dmCount = new Float64Array(dm?.length ?? 0), dmLoss = new Float64Array(dm?.length ?? 0);
+  let allTot = 0, followTot = 0;
+  // A factor that still stands as derived is drawn per damage from the damage's own range.
+  const same = (a: Range, b: Range) => a.min === b.min && a.mode === b.mode && a.max === b.max;
+  const ownDirect = !!damages && same(inp.directImpact, damages.derived.directImpact);
+  const ownFollow = !!damages && same(inp.cascadingLikelihood, damages.derived.cascadingLikelihood);
+  const ownFollowLoss = !!damages && same(inp.cascadingImpact, damages.derived.cascadingImpact);
   let sum = 0, zero = 0, threatTot = 0, lossTot = 0, blockedBase = 0, caughtTot = 0;
   for (let i = 0; i < iterations; i++) {
     const rate = Math.max(0, draw(rand, inp.attemptRate));
@@ -257,6 +389,13 @@ export function simulate(inp: QuantInputs, iterations = 50000, chain?: ChainStep
       const adv = clamp01(draw(rand, inp.adversaryStrength));
       const ctl = clamp01(draw(rand, inp.controlStrength));
       if (adv <= ctl) { blockedBase++; continue; }     // stopped before reaching any step
+      if (attack) {
+        const a = attack(adv, ctl);
+        if (a.margin !== null) margins.push(a.margin);
+        if (a.done) { done.push(a.done); lossEvents++; if (a.seen && !a.caught) seenLateTot++; }
+        else if (a.stoppedAt >= 0 && breakCount) { breakCount[a.stoppedAt]++; if (a.caught) caughtTot++; }
+        continue;
+      }
       if (!steps || !reached || !breakCount) { lossEvents++; continue; }
       // Walk the chain with this attacker's single capability draw.
       let deepestBlocked = -1, hit = 0, caught = 0;
@@ -312,7 +451,25 @@ export function simulate(inp: QuantInputs, iterations = 50000, chain?: ChainStep
     }
     lossTot += lossEvents;
     let loss = 0;                                      // sum of independent per-event losses
-    for (let k = 0; k < lossEvents; k++) {
+    if (dm) {
+      for (const bits of done) {
+        let worst = -1, n = 0;
+        for (let d = 0; d < dm.length; d++) {
+          if (!(bits & (1 << d))) continue;
+          if (worst < 0) worst = d;                    // gravest first
+          const own = Math.max(0, ownDirect ? draw(rand, dm[d].direct) : draw(rand, inp.directImpact) * dm[d].share);
+          loss += own; dmLoss[d] += own; dmCount[d]++; n++;
+        }
+        if (n === dm.length) allTot++;
+        // Once per attack, sized by the worst damage it did: the notification, the press and
+        // the lost customers come with the incident, not with each of its effects.
+        const w = dm[worst], rel = (a: Range, b: Range) => (b.mode > 0 ? a.mode / b.mode : 1);
+        const cl = clamp01(ownFollow ? draw(rand, w.follow) : draw(rand, inp.cascadingLikelihood) * rel(w.follow, dm[0].follow));
+        const casc = rand() < cl ? Math.max(0, ownFollowLoss ? draw(rand, w.followLoss) : draw(rand, inp.cascadingImpact) * rel(w.followLoss, dm[0].followLoss)) : 0;
+        loss += casc; followTot += casc;
+      }
+      done.length = 0;
+    } else for (let k = 0; k < lossEvents; k++) {
       const direct = Math.max(0, draw(rand, inp.directImpact));
       const cl = clamp01(draw(rand, inp.cascadingLikelihood));
       const casc = rand() < cl ? Math.max(0, draw(rand, inp.cascadingImpact)) : 0;
@@ -362,5 +519,9 @@ export function simulate(inp: QuantInputs, iterations = 50000, chain?: ChainStep
     detected: threatTot > 0 ? caughtTot / threatTot : 0,
     seenLate: threatTot > 0 ? seenLateTot / threatTot : 0,
     raceMargin: margins.length ? margins.sort((a, b) => a - b)[Math.floor(margins.length / 2)] : null,
+    ...(dm ? { damages: {
+      items: dm.map((d, k) => ({ id: d.id, perYear: dmCount[k] / iterations, share: lossTot ? dmCount[k] / lossTot : 0, loss: dmLoss[k] / iterations })),
+      all: lossTot ? allTot / lossTot : 0, partly: lossTot ? 1 - allTot / lossTot : 0, followOn: followTot / iterations,
+    } } : {}),
   };
 }

@@ -47,3 +47,35 @@ ${seven.map((n) => `      - { id: fm-ba-${n}, type: business_asset, values: { na
       - { id: fm-to, type: target_objective, values: { name: Example objective, risk_origin: fm-ro, aims_at: [${seven.map((n) => `fm-ba-${n}`).join(", ")}] } }
       - { id: fm-sh, type: stakeholder, values: { name: Provider, category: Supplier, provides_access_to: [fm-sa] } }
 `;
+
+/** Two scenarios that are one attack: the same way in, then the data taken in one and the
+ *  plant stopped in the other. Written the way it had to be before a chain could fork. */
+export const SIBLINGS = `kind: ebios-data
+version: 2
+studies:
+  - id: fs-study
+    name: Fixture – one attack twice
+    organization: Example Ltd
+    entities:
+      - { id: fs-ba-data, type: business_asset, values: { name: Order data, asset_type: Information } }
+      - { id: fs-ba-line, type: business_asset, values: { name: Bottling line, asset_type: Process } }
+      - { id: fs-sa, type: supporting_asset, values: { name: Order server, asset_type: Software, supports: [fs-ba-data, fs-ba-line] } }
+      - { id: fs-fe-leak, type: feared_event, values: { name: Order data disclosed, business_asset: fs-ba-data, severity: 2 } }
+      - { id: fs-fe-stop, type: feared_event, values: { name: Bottling line stands still, business_asset: fs-ba-line, severity: 4 } }
+      - { id: fs-ro, type: risk_origin, values: { name: Extortion crew, category: Cybercriminals, capability: 3, resources: 3, activity: 3, relevance: 3 } }
+      - { id: fs-to, type: target_objective, values: { name: Extort twice, risk_origin: fs-ro, aims_at: [fs-ba-data, fs-ba-line] } }
+      - { id: fs-sh, type: stakeholder, values: { name: Maintenance firm, category: Service provider, provides_access_to: [fs-sa] } }
+      - { id: fs-ss-1, type: strategic_scenario, values: { name: Theft of order data, risk_origin: fs-ro, target_objective: fs-to, stakeholder: fs-sh, feared_event: fs-fe-leak, gravity: 2, likelihood: 3 } }
+      - { id: fs-ss-2, type: strategic_scenario, values: { name: Encrypted order server, risk_origin: fs-ro, target_objective: fs-to, stakeholder: fs-sh, feared_event: fs-fe-stop, gravity: 4, likelihood: 3 } }
+      - { id: fs-op-1, type: operational_scenario, values: { name: Steal the orders, strategic_scenario: fs-ss-1 } }
+      - { id: fs-op-2, type: operational_scenario, values: { name: Encrypt the server, strategic_scenario: fs-ss-2 } }
+      - { id: fs-a1, type: kill_chain_step, values: { name: Phish a technician, operational_scenario: fs-op-1, step_order: 1, tactic: Initial Access, technique: T1566 Phishing, targets_asset: fs-sa } }
+      - { id: fs-a2, type: kill_chain_step, values: { name: Move to the server, operational_scenario: fs-op-1, step_order: 2, tactic: Lateral Movement, technique: T1021 Remote Services, targets_asset: fs-sa } }
+      - { id: fs-a3, type: kill_chain_step, values: { name: Copy the orders, operational_scenario: fs-op-1, step_order: 3, tactic: Exfiltration, technique: T1041 Exfiltration Over C2 Channel, targets_asset: fs-sa } }
+      - { id: fs-b1, type: kill_chain_step, values: { name: Phishing, operational_scenario: fs-op-2, step_order: 1, tactic: Initial Access, technique: T1566 Phishing, targets_asset: fs-sa } }
+      - { id: fs-b2, type: kill_chain_step, values: { name: Remote session, operational_scenario: fs-op-2, step_order: 2, tactic: Lateral Movement, technique: T1021 Remote Services, targets_asset: fs-sa, predecessors: [fs-b1] } }
+      - { id: fs-b3, type: kill_chain_step, values: { name: Encrypt the disks, operational_scenario: fs-op-2, step_order: 3, tactic: Impact, technique: T1486 Data Encrypted for Impact, targets_asset: fs-sa, predecessors: [fs-b2] } }
+      - { id: fs-m-1, type: security_measure, values: { name: Mail filter, measure_type: Preventive, status: Implemented, implementation_level: 3, covers: [fs-b1] } }
+      - { id: fs-m-2, type: security_measure, values: { name: Write protection, measure_type: Preventive, status: Implemented, implementation_level: 3, covers: [fs-b3] } }
+      - { id: fs-t-2, type: risk_treatment, values: { name: Treat the encryption, strategic_scenario: fs-ss-2, decision: Reduce } }
+`;

@@ -101,7 +101,7 @@ export function measureWorth(study: Study, tax: Taxonomy, ops: EntityRecord[], c
     for (const k of Object.keys(ov ?? {}) as (keyof QuantInputs)[]) {
       const o = ov?.[k]; if (o) inputs[k] = { ...o, ...(d.inputs[k].dist ? { dist: d.inputs[k].dist } : {}) };
     }
-    return simulate(inputs, iterations, d.chain, s, cal.time).ale.mean;
+    return simulate(inputs, iterations, d.chain, s, cal.time, d.damages).ale.mean;
   };
   const baseBy = new Map(ops.map((op) => [op.id, run(study, op)]));
   const base = [...baseBy.values()].reduce((a, b) => a + b, 0);

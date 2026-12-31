@@ -60,6 +60,7 @@ function LanguageSwitch() {
 }
 
 function Sidebar({ route, go, hasStudy }: { route: Route; go: (r: Route) => void; hasStudy: boolean }) {
+  const [expanded, setExpanded] = useState(false);
   const [light, setLight] = useState(() => document.documentElement.classList.contains("light"));
   const toggleTheme = () => {
     const el = document.documentElement;
@@ -69,7 +70,7 @@ function Sidebar({ route, go, hasStudy }: { route: Route; go: (r: Route) => void
     setLight(next);
   };
   return (
-    <div className="sidebar">
+    <div className="sidebar" onKeyDown={(e) => { if (e.key === "Escape") setExpanded(false); }}>
       <div className="brand">
         <svg className="logo-mark" width="42" height="42" viewBox="0 0 32 32" fill="none" aria-label={PRODUCT.mark}>
           <g fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--fg-muted)" }}>
@@ -82,37 +83,43 @@ function Sidebar({ route, go, hasStudy }: { route: Route; go: (r: Route) => void
           <div className="name">{PRODUCT.name}</div>
           <div className="tag">{t("product.tagline", PRODUCT.tagline)}</div>
         </div>
+        <button className="btn sm nav-toggle" aria-expanded={expanded} aria-controls="app-navigation"
+          onClick={() => setExpanded(!expanded)}>{t("ui.nav.section", "Navigation")} {expanded ? "−" : "+"}</button>
       </div>
-      <div className="nav-section">{t("ui.nav.section", "Navigation")}</div>
-      <button className={"nav-item" + (route === "dashboard" || route === "study" ? " active" : "")} onClick={() => go("dashboard")}>
-        <span className="num">S</span> {t("ui.nav.studies", "Studies")}
-      </button>
-      <button className={"nav-item" + (route === "documents" ? " active" : "")} onClick={() => go("documents")}
-        title={hasStudy ? t("ui.nav.documents.hasStudy", "Documents for the active study") : t("ui.nav.documents.none", "Import a document corpus (creates a study)")}>
-        <span className="num"><Icon.doc /></span> {t("ui.nav.documents", "Documents")}
-      </button>
-      <button className={"nav-item" + (route === "model" ? " active" : "")} onClick={() => go("model")}>
-        <span className="num"><Icon.spark /></span> {t("ui.nav.model", "Model")}
-      </button>
-      <button className={"nav-item" + (route === "taxonomy" ? " active" : "")} onClick={() => go("taxonomy")}>
-        <span className="num"><Icon.schema /></span> {t("ui.nav.taxonomy", "Taxonomy")}
-      </button>
-      <button className={"nav-item" + (route === "timeline" ? " active" : "")} onClick={() => go("timeline")}
-        title={t("ui.nav.timeline.title", "Change timeline of the active study")}>
-        <span className="num"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span> {t("ui.nav.timeline", "Timeline")}
-      </button>
+      <div id="app-navigation" className={expanded ? "nav-body open" : "nav-body"}>
+        <div className="nav-section">{t("ui.nav.section", "Navigation")}</div>
+        <button className={"nav-item" + (route === "dashboard" || route === "study" ? " active" : "")} onClick={() => { setExpanded(false); go("dashboard"); }}>
+          <span className="num"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2 5h8l2 3h10v12H2zM2 11h20" />
+          </svg></span> {t("ui.nav.studies", "Studies")}
+        </button>
+        <button className={"nav-item" + (route === "documents" ? " active" : "")} onClick={() => { setExpanded(false); go("documents"); }}
+          title={hasStudy ? t("ui.nav.documents.hasStudy", "Documents for the active study") : t("ui.nav.documents.none", "Import a document corpus (creates a study)")}>
+          <span className="num"><Icon.doc /></span> {t("ui.nav.documents", "Documents")}
+        </button>
+        <button className={"nav-item" + (route === "model" ? " active" : "")} onClick={() => { setExpanded(false); go("model"); }}>
+          <span className="num"><Icon.spark /></span> {t("ui.nav.model", "Model")}
+        </button>
+        <button className={"nav-item" + (route === "taxonomy" ? " active" : "")} onClick={() => { setExpanded(false); go("taxonomy"); }}>
+          <span className="num"><Icon.schema /></span> {t("ui.nav.taxonomy", "Taxonomy")}
+        </button>
+        <button className={"nav-item" + (route === "timeline" ? " active" : "")} onClick={() => { setExpanded(false); go("timeline"); }}
+          title={t("ui.nav.timeline.title", "Change timeline of the active study")}>
+          <span className="num"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg></span> {t("ui.nav.timeline", "Timeline")}
+        </button>
 
-      <div style={{ flex: 1 }} />
-      <LanguageSwitch />
-      <button className="nav-item" onClick={toggleTheme}>
-        <span className="nav-mark"><span className="dot" style={{ background: "var(--primary)" }} /></span>
-        {light ? t("ui.nav.theme.dark", "Dark theme") : t("ui.nav.theme.light", "Light theme")}
-      </button>
-      {/* Under a file-level copyleft the built file has to tell its recipient where the
-          source is - this build may well be the only copy someone ever receives. */}
-      <div className="colophon">
-        {PRODUCT.name} {__APP_VERSION__} · {__APP_LICENSE__}
-        {PRODUCT.source && <><br /><a href={`https://${PRODUCT.source}`} target="_blank" rel="noreferrer">{PRODUCT.source}</a></>}
+        <div style={{ flex: 1 }} />
+        <LanguageSwitch />
+        <button className="nav-item" onClick={toggleTheme}>
+          <span className="nav-mark"><span className="dot" style={{ background: "var(--primary)" }} /></span>
+          {light ? t("ui.nav.theme.dark", "Dark theme") : t("ui.nav.theme.light", "Light theme")}
+        </button>
+        {/* Under a file-level copyleft the built file has to tell its recipient where the
+            source is - this build may well be the only copy someone ever receives. */}
+        <div className="colophon">
+          {PRODUCT.name} {__APP_VERSION__} · {__APP_LICENSE__}
+          {PRODUCT.source && <><br /><a href={`https://${PRODUCT.source}`} target="_blank" rel="noreferrer">{PRODUCT.source}</a></>}
+        </div>
       </div>
     </div>
   );
@@ -142,7 +149,16 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className="app" onClickCapture={event => {
+      // Finishing a selection also fires a click. Keep the text in place so the
+      // next Copy reads it, without blocking keyboard activation or other controls.
+      if (!event.detail || !(event.target instanceof Element)) return;
+      const item = event.target.closest(".row-clickable, .sortable, .ap-node, .flow-node, .kc-step, .graph-key button, .gi-e, .ip-rel, .gi-rel, .rm-entry, .scen-path, .tm-row, .card.clickable, .qt-prov-chip, .qb-row, .chip.link");
+      const selection = window.getSelection();
+      if (item && selection && !selection.isCollapsed && item.contains(selection.anchorNode)) {
+        event.stopPropagation();
+      }
+    }}>
       <Sidebar route={route} go={setRoute} hasStudy={!!activeStudyId} />
       {route === "timeline" ? (
         <div className="main"><TimelineView /></div>

@@ -10,10 +10,12 @@
 // Run: npm run test:stix
 import { pathToFileURL } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
+import { CATALOG_IDS as K, STIX_CATALOG } from "./stix-catalog-fixture.mjs";
 
 const need = (k) => { const v = process.env[k]; if (!v) { console.error(`set ${k}`); process.exit(2); } return v; };
-const { readStix, typeCounts, hops, reach, touches, buckets, labelOf, extId, tacticsOf, project, stixRecordId, techniqueValueOf } = await import(pathToFileURL(need("MOD_X")).href);
+const { readStix, typeCounts, hops, reach, touches, buckets, labelOf, extId, tacticsOf, project, stixRecordId, techniqueValueOf, ways, ownId, idSources, ownIdSource } = await import(pathToFileURL(need("MOD_X")).href);
 const { STIX_RULES, STIX_NOT_MAPPED, DEFAULT_TAXONOMY, makeSampleStudy } = await import(pathToFileURL(need("MOD_P")).href);
+const { catalogItem, categoryKeys, defaultOptions, frameworkName, heldFramework } = await import(pathToFileURL(need("MOD_XC")).href);
 const { TACTICS } = await import(pathToFileURL(need("MOD_M")).href);
 
 let pass = 0, fail = 0;
@@ -21,7 +23,7 @@ const ok = (name, cond, detail = "") => {
   cond ? pass++ : fail++;
   console.log(`${cond ? "✓" : "✗"} ${name}${detail && !cond ? `  (${detail})` : ""}`);
 };
-const rule = (t) => STIX_RULES.find((r) => r.stixType === t);
+const rule = (t) => STIX_RULES.find((r) => r.stixType === t && !r.catalog);
 const typeOf = (k) => DEFAULT_TAXONOMY.entityTypes.find((t) => t.key === k);
 
 // ── the synthetic story ───────────────────────────────────────────────────────
@@ -138,6 +140,37 @@ ok("what is not mapped is said, not silent", ["indicator", "malware", "identity"
   const techs = [...ix.byType.get("attack-pattern")];
   const tb = buckets(techs, TACTICS, 2);
   ok("techniques are cut by their first tactic, in matrix order", tb.map((b) => b.label).join() === "Initial Access,Execution,Persistence,Stealth,Lateral Movement,Exfiltration,Impact");
+}
+
+// ── a set of controls, read as a catalogue ──────────────────────────────────────
+{
+  const cx = readStix(STIX_CATALOG), objs = cx.byType.get("course-of-action"), at = (i) => cx.objects.get(K.c(i));
+  ok("a publisher's own number is read, and labels the object", ownId(at(1)) === "EC-01" && labelOf(at(1)) === "EC-01 Encrypt the flash");
+  ok("...ATT&CK's keeps its place before it", ownId(ix.objects.get(mfa)) === "M1032");
+  ok("...and does not pass for a mitigation id on a measure", (() => { const p = project(cx, at(1), rule("course-of-action")); return !("mitigations" in p.values) && /Id: EC-01/.test(p.values.description); })());
+  const o = defaultOptions(cx, objs, "file.json");
+  ok("the catalogue is named from the publisher's namespace, numbered and sorted from its properties",
+    o.framework === "EXAMPLE DEVICES" && o.id.prop === "x_example_devices_control_id" && o.category === "x_example_devices_control_level", JSON.stringify(o));
+  ok("a version every control shares is no category", !categoryKeys(objs).some((k) => /version/.test(k)));
+  const e = catalogItem(cx, at(1), o, objs);
+  ok("a control reads as a catalogue entry", e.ref_id === "EC-01" && e.title === "Encrypt the flash" && e.category === "Basic");
+  ok("...its text names what it acts on and the properties it carries, not the empty ones",
+    /described\./.test(e.description) && /Mitigates: ET-1 Flash contents read out/.test(e.description) && /Control mapping: Example Norm 4\.1/.test(e.description) && !/notes|version/i.test(e.description), e.description);
+  ok("without a source there is no reference, not a guess", catalogItem(cx, at(1), { ...o, id: null }, objs).ref_id === "");
+  const cited = [{ id: "a--1", type: "course-of-action", external_references: [{ source_name: "cwe", external_id: "CWE-1" }, { source_name: "house", external_id: "H-1" }] }];
+  ok("any reference source can number them; a CWE beside a control does not by itself", idSources(cited).length === 2 && ownIdSource(cited).ref === "house");
+  ok("without properties the name is the author's, then the file's", frameworkName(cx, [{ id: "a--1", type: "x", created_by_ref: K.board.replace(/^.*?--/, "identity--") }], "f.json") === "Example Institute" && frameworkName(cx, [{ id: "a--1", type: "x" }], "controls.json") === "controls");
+  const all = objs.map((x) => catalogItem(cx, x, o, objs));
+  const held = (framework, ...r) => r.map(([ref_id, name]) => ({ framework, ref_id, name }));
+  ok("two controls taken up from it are enough to know the catalogue under the study's name", heldFramework(held("Example devices", ["EC-01", "Encrypt the flash"], ["EC-02", "Close the debug port"]), all) === "Example devices");
+  ok("...the same reference on another control is not", heldFramework(held("Other", ["EC-01", "Something else"]), all) === null);
+  ok("...nor a framework most of which is something else", heldFramework(held("Mixed", ["EC-01", "Encrypt the flash"], ["A", "a"], ["B", "b"]), all) === null);
+
+  const w = (...s) => ways(cx, s, (t) => t === "course-of-action").map((x) => `${x.steps.map((y) => (y.dir === "out" ? ">" : "<") + y.rel).join("")}=${x.items.map((i) => ownId(i)).sort().join("+")}`);
+  ok("from a property: the controls against its threats, and nothing beyond them", w(K.board).join() === ">relates-to<mitigates=EC-01+EC-02", w(K.board).join());
+  ok("...several at once are counted once", w(K.board, K.radio)[0] === ">relates-to<mitigates=EC-01+EC-02+EC-03+EC-04", w(K.board, K.radio)[0]);
+  ok("the detour over a parent is a way of its own", w(K.short).join() === ">relates-to<mitigates=EC-05,>subproperty-of>relates-to<mitigates=EC-03+EC-04", w(K.short).join());
+  ok("...as is the one over a child, which a device may not have", w(K.radio).includes("<subproperty-of>relates-to<mitigates=EC-05"), w(K.radio).join());
 }
 
 // ── the real bundle, when it is there ──────────────────────────────────────────

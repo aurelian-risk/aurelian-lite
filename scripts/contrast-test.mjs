@@ -130,7 +130,10 @@ const visit = async () => {
 
 const report = [];
 for (const theme of ["dark", "light"]) {
-  await page.evaluate((t) => document.documentElement.classList.toggle("light", t === "light"), theme);
+  await page.evaluate((t) => {
+    document.documentElement.classList.toggle("light", t === "light");
+    document.documentElement.classList.toggle("dark", t === "dark");
+  }, theme);
   await page.waitForTimeout(350);
   const runs = await visit();
   const bad = runs.filter((r) => r.ratio < r.need);

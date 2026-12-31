@@ -100,6 +100,8 @@ try {
   // Left-aligned: the board starts at the business assets and runs off the right edge.
   // Scrolling into the middle cuts BOTH sides, which reads as an arbitrary detail
   // rather than as the beginning of a chain.
+  await app.locator(".flow-scroll").evaluate((e) => { e.scrollLeft = 0; });
+  await app.waitForTimeout(600);
   // The board only - selecting opens a detail panel that would take half the picture.
   await shotEl(".flow-scroll", "flow");
   await app.setViewportSize({ width: W, height: H });

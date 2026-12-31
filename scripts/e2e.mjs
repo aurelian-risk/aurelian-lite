@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { mkdirSync, readFileSync } from "node:fs";
 import { requireFreshBuild } from "./built.mjs";
-import { MANY_CANDIDATES, OUTSIDE_STUDY } from "./outside-study.mjs";
+import { OSCAL_CATALOG, STIX_CATALOG } from "./stix-catalog-fixture.mjs";
+import { MANY_CANDIDATES, OUTSIDE_STUDY, SIBLINGS } from "./outside-study.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // Refuses to run against a stale artefact - see built.mjs.
@@ -2514,8 +2515,20 @@ try {
       /follows from workshops/.test(await scen.locator("button.scen-path", { hasText: "Data theft via the cloud provider" }).innerText())
       && /does not follow:.*no access/.test(await scen.locator("button.scen-path", { hasText: "Ransomware via the mail service" }).innerText()));
     ok("one candidate is offered", (await scen.locator(".scen-path.cand").count()) === 1);
-    await scen.getByRole("button", { name: /Adopt/ }).click(); await p.waitForTimeout(400);
-    ok("adopting it writes a scenario with its references, and offers it no more", (await scen.locator(".scen-path.cand").count()) === 0
+    await scen.locator(".scen-act .btn.ghost").click(); await p.waitForSelector(".scen-dlg");
+    ok("a path is not excluded without a reason", await p.locator(".scen-dlg .btn.danger").isDisabled());
+    await p.locator(".scen-dlg label", { hasText: "rejected" }).click();
+    await p.locator(".scen-dlg textarea").fill("Contract ends this quarter");
+    await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/ExcludePath.png` });
+    await p.locator(".scen-dlg .btn.danger").click(); await p.waitForTimeout(400);
+    ok("excluded it stands in its row with the reason, is no candidate, and is a record out of scope", (await scen.locator(".scen-path.cand").count()) === 0
+      && /rejected/.test(await scen.locator(".scen-path.out").innerText()) && /out of scope\s+rejected/.test(await rowOf("Payroll run fails via Cloud provider").innerText()));
+    await p.screenshot({ path: `${shots}/ScenarioRows.png` });
+    await rowOf("Payroll run fails via Cloud provider").locator(".cell-toggle").click(); await p.waitForTimeout(300);
+    if (await p.locator(".scope-dlg").count()) await p.locator(".scope-dlg .btn.primary").click();
+    await p.waitForTimeout(300);
+    ok("back in scope it is an attack path like any other", (await scen.locator(".scen-path.out").count()) === 0 && (await scen.locator("button.scen-path").count()) === 3);
+    ok("...and offered no more", (await scen.locator(".scen-path.cand").count()) === 0
       && (await rowOf("Payroll run fails via Cloud provider").count()) === 1);
     // The pair: only the source's own objectives, and the record keeps the choice.
     await scen.locator("button.scen-path", { hasText: "Ransomware via the mail service" }).click(); await p.waitForSelector(".modal-lg .form-grid");
@@ -2583,6 +2596,43 @@ try {
     await scen.getByRole("button", { name: /Adopt/ }).click(); await p.waitForTimeout(400);
     ok("the last candidate can be adopted from there", (await cands.count()) === 0 && (await rowOf("Event 6 via Provider").count()) === 1);
 
+    // Controls published only as STIX: from what a device has to the controls against its
+    // threats in one press, read as a catalogue - and the ones the study already holds from
+    // the OSCAL edition of the same catalogue are recognised, under the name it gave them.
+    await p.locator(".sidebar .nav-item", { hasText: "Documents" }).click(); await p.waitForTimeout(200);
+    await p.getByRole("button", { name: /Import framework/ }).click(); await p.waitForSelector(".modal-lg");
+    await p.locator(".modal-lg .seg-btn", { hasText: /Requirement/ }).click();
+    await p.locator(".modal-lg textarea").fill(OSCAL_CATALOG);
+    await p.locator(".modal-lg button", { hasText: "Parse" }).click(); await p.waitForTimeout(400);
+    await p.locator(".modal-lg-foot .btn.primary").click(); await p.waitForTimeout(500);
+    if (await p.locator(".modal-lg").count()) await p.locator('.modal-lg .btn.ghost[aria-label="Close"]').first().click();
+    await p.locator(".sidebar .nav-item", { hasText: "Studies" }).click(); await p.waitForTimeout(300);
+    if (!(await p.locator(".ws-tabs").count())) { await p.locator("text=Fixture – many candidates").first().click(); await p.waitForTimeout(400); }
+    await p.getByRole("button", { name: /Import \/ Export/ }).click();
+    await p.getByText("Import data…").click();
+    await p.locator(".modal-lg textarea").fill(STIX_CATALOG);
+    await p.getByText("Preview pasted →").click(); await p.waitForSelector(".stix-columns");
+    const scol = (i) => p.locator(".stix-col").nth(i);
+    await p.locator(".stix-row-type", { hasText: "x-example-property" }).click(); await p.waitForTimeout(200);
+    await scol(1).locator(".stix-row", { hasText: "EP-1" }).locator(".stix-start").click();
+    await scol(1).locator(".stix-row", { hasText: "EP-2" }).locator(".stix-start").click(); await p.waitForTimeout(200);
+    const way = p.locator(".stix-way", { hasText: "relates-to → vulnerability" }).first();
+    ok("STIX: starting points show the ways to what becomes a record, with a count", /2 starting points/.test(await p.locator(".stix-ways").innerText()) && /← mitigates course-of-action\s+4/.test(await way.innerText()));
+    await way.locator("button").click(); await p.waitForTimeout(200);
+    ok("...one press chooses all of them, as measures", /4 chosen → 4 records/.test((await p.locator(".stix-tray-line").last().innerText()).replace(/\s+/g, " ")));
+    await p.locator(".stix-row-type", { hasText: "course-of-action" }).click(); await p.waitForTimeout(200);
+    await scol(1).locator(".stix-reading button", { hasText: "Catalogue" }).click(); await p.waitForTimeout(200);
+    ok("...read as a catalogue they are requirements, less the two the study holds", /→ Requirement/.test(await p.locator(".stix-row-type", { hasText: "course-of-action" }).innerText())
+      && /4 chosen → 2 records · 2 already in the study/.test((await p.locator(".stix-tray-line").last().innerText()).replace(/\s+/g, " ")), await p.locator(".stix-tray-line").last().innerText());
+    await p.getByRole("button", { name: /^Landing/ }).click(); await p.waitForSelector(".stix-catalog");
+    ok("...under the framework name the study already uses", (await p.locator(".stix-cat-fields input").inputValue()) === "Example devices" && (await p.locator(".stix-rec .stix-exists").count()) === 2);
+    await p.screenshot({ path: `${shots}/StixCatalog.png` });
+    await p.getByRole("button", { name: /Review import/ }).click(); await p.waitForSelector(".idiff-summary");
+    await p.getByRole("button", { name: /Apply changes/ }).click(); await p.waitForTimeout(500);
+    await tab("Compliance");
+    ok("...and stand in the compliance table with reference and category, out of scope", /Example devices/.test(await rowOf("Detect jamming").innerText()) && /EC-03/.test(await rowOf("Detect jamming").innerText())
+      && /Advanced/.test(await rowOf("Detect jamming").innerText()) && /out of scope/.test(await rowOf("Detect jamming").innerText()) && (await p.locator("table.tbl tbody tr", { hasText: "Encrypt the flash" }).count()) === 1);
+
     // A form saved with only its name records no choice nobody made.
     await tab("Assets");
     await p.locator(".panel", { hasText: "Business Assets" }).first().getByRole("button", { name: /^\s*Business Asset$/ }).first().click();
@@ -2593,6 +2643,51 @@ try {
     await p.locator(".modal-lg-foot .btn.primary").click(); await p.waitForTimeout(400);
     const made = rowOf("Unanswered asset");
     ok("...and saved untouched it shows a dash, in scope", /—/.test(await made.innerText()) && !/Information/.test(await made.innerText()) && !/out of scope/.test(await made.innerText()));
+    await ctx.close();
+  }
+  // One attack, several damages: joined out of two scenarios, drawn as one path, counted once.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => errors.push("damages: " + e.message));
+    await p.goto(file);
+    await p.getByText("Load sample study").click(); await p.waitForSelector(".ws-tabs");
+    await p.getByRole("button", { name: /Import \/ Export/ }).click();
+    await p.getByText("Import data…").click();
+    await p.locator(".modal-lg textarea").fill(SIBLINGS);
+    await p.getByText("Preview pasted →").click(); await p.waitForSelector(".idiff-summary");
+    await p.getByRole("button", { name: /Apply changes/ }).click(); await p.waitForTimeout(500);
+    await p.getByRole("button", { name: /← Studies/ }).click(); await p.waitForTimeout(300);
+    await p.getByText("Fixture – one attack twice").first().click(); await p.waitForSelector(".ws-tabs");
+    const tab = (t) => p.locator(".ws-tab", { hasText: t }).first().click();
+    await tab("Operational Scenarios");
+    ok("scenarios with the same beginning are offered to be joined", /begin with the same 2 steps/.test(await p.locator(".merge-row").innerText()));
+    await p.locator(".merge-row .btn").click(); await p.waitForSelector(".merge-dlg"); await p.waitForTimeout(500);
+    const dlg = await p.locator(".merge-dlg").innerText();
+    ok("...with the consequences laid out", /Order data disclosed/.test(dlg) && /Bottling line stands still/.test(dlg) && /Mail filter/.test(dlg) && /Nothing is deleted/.test(dlg));
+    await p.screenshot({ path: `${shots}/MergePaths.png` });
+    await p.locator(".merge-dlg .btn.primary").click(); await p.waitForTimeout(500);
+    ok("...and not again once joined", (await p.locator(".merge-row").count()) === 0);
+    await p.locator(".ap-chip", { hasText: "Steal the orders" }).click(); await p.waitForSelector(".ap-graph");
+    ok("the path is one chain that ends in two damages", (await p.locator(".ap-node.step").count()) === 4 && (await p.locator(".ap-node.damage").count()) === 2);
+    ok("the damages stand in view, ahead of the assets", await p.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect();
+      return r(".ap-node.damage").right <= r(".ap-scroll").right + 1 && r(".ap-node.damage").right < r(".ap-node.asset").left; }));
+    ok("steps before the fork say so", (await p.locator(".ap-ahead").count()) === 2 && /2 damages/.test(await p.locator(".ap-ahead").first().innerText()));
+    ok("the scenario that was joined is off the picture", (await p.locator(".ap-chip").count()) === 1);
+    ok("one attack makes no choke point", (await p.locator(".ap-node.choke").count()) === 0);
+    await p.locator(".ap-graph").scrollIntoViewIfNeeded(); await p.screenshot({ path: `${shots}/DamagePaths.png` });
+    await p.locator(".ap-node.step", { hasText: "Encrypt the disks" }).click(); await p.waitForSelector(".modal-lg .form-grid");
+    ok("the step's form names the damage", /Leads to/.test(await p.locator(".modal-lg").innerText()) && /Bottling line stands still/.test(await p.locator(".modal-lg").innerText()));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+    await tab("Strategic Scenarios");
+    ok("the path in the strategic scenarios says what else it leads to", /also leads to Bottling line stands still/.test(await p.locator(".scen-groups").innerText()));
+    await tab("Quantification"); await p.waitForTimeout(300);
+    await p.getByRole("button", { name: /Add scenario/ }).click();
+    await p.locator(".menu-item", { hasText: "Steal the orders" }).click();
+    await p.waitForSelector(".qt-dmg", { timeout: 20000 });
+    const rows = p.locator(".qt-dmg tbody tr");
+    ok("the quantification lists each damage and the follow-on loss once", (await rows.count()) === 3 && /Bottling line/.test(await rows.first().innerText()) && /once per attack/.test(await rows.last().innerText()));
+    await p.locator(".qt-dmg").scrollIntoViewIfNeeded(); await p.screenshot({ path: `${shots}/DamageQuant.png` });
     await ctx.close();
   }
 } catch (e) {

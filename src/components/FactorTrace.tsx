@@ -82,7 +82,7 @@ function equation(node: Node, v: Vals): { terms: EqTerm[]; op: string; result: n
     case "lef": return { op: "×", result: v.lef,
       note: v.lef > 0 && v.lef < 1 ? `about one loss event every ${Math.round(1 / v.lef)} years` : undefined,
       terms: [{ label: "Attempts per year", value: v.tef, unit: "rate" }, { label: "Vulnerability", value: v.vuln, unit: "prob" }] };
-    case "secondary": return { op: "×", result: v.secondary, terms: [{ label: "Cascading likelihood", value: v.cascL, unit: "prob" }, { label: "Cascading impact", value: v.cascI, unit: "money" }] };
+    case "secondary": return { op: "×", result: v.secondary, approx: Math.abs(v.secondary - v.cascL * v.cascI) > 0.01 * v.secondary, terms: [{ label: "Cascading likelihood", value: v.cascL, unit: "prob" }, { label: "Cascading impact", value: v.cascI, unit: "money" }] };
     case "lm": return { op: "+", result: v.lm, terms: [{ label: "Direct impact", value: v.direct, unit: "money" }, { label: "Secondary risk", value: v.secondary, unit: "money" }] };
     case "ale": return { op: "×", result: v.ale, approx: true, note: "mean over the simulated years", terms: [{ label: "Loss event frequency", value: v.lef, unit: "rate" }, { label: "Loss magnitude", value: v.lm, unit: "money" }] };
   }
@@ -100,6 +100,7 @@ export function FactorTrace({ fkey, range, vals, derived, tax, unit, conf, accen
   const m = META[fkey];
   const selfVal = vals[FVAL[fkey]];   // the mean the simulation uses for this factor
   const { refs } = derived;
+  const nameOfDamage = (id: string) => { const e = refs.damages?.find((x) => x.id === id), t = e && getType(tax, e.type); return e && t ? recordTitle(t, e) : ""; };
   const rs = refs.riskSource, fe = refs.fearedEvent, op = refs.op;
   const openBtn = (rec: EntityRecord | undefined, label: string) => rec
     ? <button className="ft-open" onClick={() => onOpenEntity(rec)}>{label}: <b>{recordTitle(getType(tax, rec.type)!, rec)}</b> <Icon.chevron /></button> : null;
@@ -206,6 +207,7 @@ export function FactorTrace({ fkey, range, vals, derived, tax, unit, conf, accen
                   {i + 1}. {sc ? recordTitle(getType(tax, sc.step.type)!, sc.step) : "step"}
                   {cs.preds.length > 1 && <em className="ft-step-join"> · needs {cs.join === "any" ? "any one" : "all"} of {cs.preds.length}</em>}
                   {cs.terminal && <em className="ft-step-join"> · objective</em>}
+                  {derived.damages?.items.filter((d) => d.steps.includes(i)).map((d) => <em className="ft-step-join" key={d.id}> · {tr("ui.factortrace.leads-to", "leads to")} {nameOfDamage(d.id)}</em>)}
                 </span>
                 <span className="ft-step-c">
                   {cs.gate && <b className="ok">blocks {Math.round(cs.gate.mode * 100)}%</b>}

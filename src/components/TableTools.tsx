@@ -11,12 +11,12 @@
 // The state and the filtering live in useTableFilter, so a view that is not a plain
 // entity table (the coverage matrix, say) gets the same behaviour by calling one hook.
 import { useMemo, useRef, useState, useEffect, type RefObject } from "react";
-import { t as tr } from "../domain/i18n";
+import { getLanguage, t as tr } from "../domain/i18n";
 import { getGroupKey, setGroupKey as storeGroupKey, getSort, setSort as storeSort } from "../domain/viewstate";
 import type { EntityRecord, EntityTypeDef, FieldDef, FieldValue } from "../domain/types";
 import { fieldLabel, optionLabels, scaleLabel, typeLabelPlural } from "../domain/taxonomy";
 import { facetsOf, countFacets, filterItems, groupItems, sortItems, activeCount, type Selection, type Sort } from "../domain/tablefilter";
-import { Icon, useDismissOnEscape } from "./ui";
+import { AnchoredMenu, Icon, useDismissOnEscape } from "./ui";
 
 /** How a value READS in a table - a scale as its label, not its number. Filtering and
  *  searching go by this, so a chip always says what the row says. */
@@ -153,7 +153,7 @@ function ColumnsMenu({ columns }: { columns: ColumnChoice }) {
         <span className="facet-caret"><Icon.chevron /></span>
       </button>
       {open && (
-        <div className={"facet-pop" + (toLeft ? " to-left" : "")}>
+        <AnchoredMenu className={"facet-pop" + (toLeft ? " to-left" : "")}>
           {columns.fields.map((c) => {
             const on = !columns.hidden.has(c.key);
             return (
@@ -169,7 +169,7 @@ function ColumnsMenu({ columns }: { columns: ColumnChoice }) {
               {tr("ui.tabletools.show-all-columns", "show all {0}").replace("{0}", String(columns.fields.length))}
             </button>
           )}
-        </div>
+        </AnchoredMenu>
       )}
     </div>
   );
@@ -194,7 +194,7 @@ function FacetMenu({ facet, chosen, onToggle }:
         <span className="facet-caret"><Icon.chevron /></span>
       </button>
       {open && (
-        <div className={"facet-pop" + (toLeft ? " to-left" : "")}>
+        <AnchoredMenu className={"facet-pop" + (toLeft ? " to-left" : "")}>
           {values.map((v) => {
             const on = chosen.includes(v.value);
             return (
@@ -211,7 +211,7 @@ function FacetMenu({ facet, chosen, onToggle }:
               {tr("ui.tabletools.show-remaining", "show the remaining {0}").replace("{0}", String(hidden))}
             </button>
           )}
-        </div>
+        </AnchoredMenu>
       )}
     </div>
   );
@@ -239,8 +239,8 @@ export function TableTools({ type, f, groupable = true, find = true, columns }:
       {find && groupable && f.facets.length > 0 && (
         <select className="tbl-group" value={f.groupKey} onChange={(e) => f.setGroupKey(e.target.value)}
           aria-label={tr('ui.tabletools.group-by', 'Group by')} title={tr('ui.tabletools.group-the-rows-by', 'Group the rows by a column')}>
-          <option value="">no grouping</option>
-          {f.facets.map((facet) => <option key={facet.field.key} value={facet.field.key}>by {fieldLabel(facet.field).toLowerCase()}</option>)}
+          <option value="">{tr("ui.tabletools.ungrouped", "no grouping")}</option>
+          {f.facets.map((facet) => <option key={facet.field.key} value={facet.field.key}>{tr("ui.tabletools.by", "by")} {getLanguage() === "en" ? fieldLabel(facet.field).toLowerCase() : fieldLabel(facet.field)}</option>)}
         </select>
       )}
       {columns && columns.fields.length > 1 && <ColumnsMenu columns={columns} />}
