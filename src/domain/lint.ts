@@ -5,9 +5,9 @@
 // deterministic and taxonomy-guarded: a rule is skipped if its types are absent.
 import type { EntityRecord, Study, Taxonomy } from "./types";
 import { declaredClass, effectClassOf, hasEffectField } from "./controls";
-import { isSetBack } from "./taxonomy";
+import { isSetBack, scaleMax } from "./taxonomy";
 import { DEFAULT_CALIBRATION, techniqueId } from "./calibration";
-import { deriveInputs } from "./quantModel";
+import { deriveInputs, riskDamages } from "./quantModel";
 import { TECHNIQUE_MITIGATIONS, mitigationIds, mitigates } from "./attackMitigations";
 import { RETIRED_TACTICS, currentTechnique, techniqueById } from "./mitre";
 import { scenarioGaps, strategicModel } from "./scenarios";
@@ -86,7 +86,7 @@ export function lintStudy(tax: Taxonomy, study: Study): LintCheck[] {
   }
   // Feared events never used by a strategic scenario.
   if (has("feared_event") && has("strategic_scenario")) {
-    const used = referenced("strategic_scenario", "feared_event");
+    const used = new Set([...referenced("strategic_scenario", "feared_event"), ...referenced("kill_chain_step", "leads_to")]);
     add("feared-unused", "Feared events not linked to any strategic scenario", "low",
       "Connect each feared event to the scenario(s) that would cause it.",
       "feared_event", ents("feared_event").filter((f) => !used.has(f.id)));
@@ -230,7 +230,7 @@ export function lintStudy(tax: Taxonomy, study: Study): LintCheck[] {
           const cal = study.calibration ?? DEFAULT_CALIBRATION;
           const d = deriveInputs(study, tax, op, true, cal);
           const chain = d.chain ?? [];
-          const watchedSteps = chain.map((s, i) => ({ s, i })).filter(({ s }) => s.interrupt > 0 && s.detect);
+          const watchedSteps = chain.map((s, i) => ({ s, i })).filter(({ s }) => s.interrupt > 0 && s.detect && !s.terminal);
           if (!watchedSteps.length) return false;
           const succ: number[][] = chain.map(() => []);
           chain.forEach((s, k) => s.preds.forEach((pp) => succ[pp].push(k)));
@@ -321,6 +321,20 @@ export function lintStudy(tax: Taxonomy, study: Study): LintCheck[] {
     add("scenario-not-derivable", "Strategic scenarios that do not follow from workshops 1–3", "medium",
       "The objective, the feared event and the stakeholder have to meet at one business asset. Usually a link is missing: the objective does not aim at the asset, the feared event sits on another asset, or the stakeholder has no access to a supporting asset of it. The Strategic Scenarios tab names the reason per scenario.",
       sm.scenario.key, ents(sm.scenario.key).filter((s) => scenarioGaps(tax, study, s).length > 0));
+  }
+
+  // One attack with several damages is one risk, as grave as the worst of them. The rating
+  // is the analyst's, so a lower one is named rather than raised.
+  if (has("strategic_scenario") && has("feared_event") && tax.entityTypes.some((t) => t.fields.some((f) => f.key === "leads_to"))) {
+    const sevF = tax.entityTypes.find((t) => t.key === "feared_event")?.fields.find((f) => f.key === "severity");
+    const gravF = tax.entityTypes.find((t) => t.key === "strategic_scenario")?.fields.find((f) => f.key === "gravity");
+    if (sevF && gravF && scaleMax(sevF) === scaleMax(gravF))
+      add("gravity-below-damage", "Risks rated below the worst damage their chain leads to", "medium",
+        "The kill chain names a graver feared event than the risk's gravity states. One attack is one risk, and its gravity is that of the worst damage it does.",
+        "strategic_scenario", ents("strategic_scenario").filter((s) => {
+          const all = riskDamages(study, tax, s), g = Number(s.values.gravity);
+          return all.length > 1 && Number.isFinite(g) && g > 0 && all.some((e) => Number(e.values.severity) > g);
+        }));
   }
 
   // A feared event against the need its asset states. An asset that states none is not

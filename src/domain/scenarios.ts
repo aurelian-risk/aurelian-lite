@@ -14,6 +14,7 @@
 import type { EntityRecord, EntityTypeDef, FieldDef, Study, Taxonomy } from "./types";
 import { isSetBack, ratingOf } from "./taxonomy";
 import { threatLevel } from "./ecosystem";
+import { chainTypes, riskDamages, scenarioDamages } from "./quantModel";
 
 export interface StrategicModel {
   scenario: EntityTypeDef; asset: EntityTypeDef; support: EntityTypeDef;
@@ -150,11 +151,44 @@ export function scenarioGaps(tax: Taxonomy, study: Study, scenario: EntityRecord
 export interface ScenarioGroup {
   key: string;
   source?: EntityRecord; objective?: EntityRecord; feared?: EntityRecord;
-  /** The feared event's severity - the gravity every path of the group has. */
+  /** The feared event's severity, or that of a graver damage one of its paths leads to. */
   gravity: number | null;
-  paths: { record: EntityRecord; stakeholder?: EntityRecord; gaps: Gap[] }[];
-  /** Candidates of this group no record covers yet. */
+  paths: { record: EntityRecord; stakeholder?: EntityRecord; gaps: Gap[];
+    /** Further damages the path's chain names. It covers their candidates too. */
+    also: EntityRecord[] }[];
+  /** Candidates of this group no record covers yet, and nobody has excluded. */
   open: Candidate[];
+  /** Paths looked at and left out: their records are out of scope. */
+  excluded: { record: EntityRecord; stakeholder?: EntityRecord }[];
+}
+
+/** A record that names no objective serves any pair of its source. */
+const serves = (m: StrategicModel, r: EntityRecord, source: string, objective: string) =>
+  one(r, m.sourceF) === source && [objective, ""].includes(one(r, m.objectiveF));
+
+/** The scenario records out of scope, the latest decision first: each is a path somebody
+ *  decided against, for every damage its chain names. The chain went out with it, so it is
+ *  read here as it stands rather than as what counts. */
+function excludedRecords(tax: Taxonomy, study: Study, m: StrategicModel): { record: EntityRecord; events: string[] }[] {
+  const { stepType, parentF } = chainTypes(tax);
+  const opF = tax.entityTypes.find((t) => t.key === parentF?.refType)?.fields.find((f) => f.type === "ref" && f.refType === m.scenario.key);
+  const all = (type: string | undefined, f: FieldDef | undefined, id: string) => (f ? study.entities.filter((e) => e.type === type && e.values[f.key] === id) : []);
+  return study.entities.filter((e) => e.type === m.scenario.key && isSetBack(tax, e))
+    .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
+    .map((record) => ({ record, events: [...new Set([one(record, m.fearedF), ...all(parentF?.refType, opF, record.id)
+      .flatMap((op) => scenarioDamages(study, tax, op, all(stepType?.key, parentF ?? undefined, op.id)).map((d) => d.event.id))])] }));
+}
+
+/** Candidates nobody has decided about: no record covers them, in scope or out of it. */
+export function openCandidates(tax: Taxonomy, study: Study): Candidate[] {
+  const m = strategicModel(tax);
+  if (!m) return [];
+  const records = [
+    ...study.entities.filter((e) => e.type === m.scenario.key && !isSetBack(tax, e)).map((r) => ({ r, events: [one(r, m.fearedF), ...riskDamages(study, tax, r).map((e) => e.id)] })),
+    ...excludedRecords(tax, study, m).map((x) => ({ r: x.record, events: x.events })),
+  ];
+  return scenarioCandidates(tax, study).filter((c) => !records.some(({ r, events }) =>
+    serves(m, r, c.source.id, c.objective.id) && events.includes(c.feared.id) && one(r, m.stakeholderF) === c.stakeholder.id));
 }
 
 export function scenarioGroups(tax: Taxonomy, study: Study): ScenarioGroup[] {
@@ -168,25 +202,34 @@ export function scenarioGroups(tax: Taxonomy, study: Study): ScenarioGroup[] {
     if (have) return have;
     const feared = byId.get(fe);
     const g: ScenarioGroup = { key, source: byId.get(src), objective: byId.get(obj), feared,
-      gravity: feared ? ratingOf(feared, m.severityF) : null, paths: [], open: [] };
+      gravity: feared ? ratingOf(feared, m.severityF) : null, paths: [], open: [], excluded: [] };
     groups.set(key, g);
     return g;
   };
   const records = study.entities.filter((e) => e.type === m.scenario.key && !isSetBack(tax, e));
+  const also = new Map(records.map((r) => [r.id, riskDamages(study, tax, r).filter((e) => e.id !== one(r, m.fearedF))]));
   for (const record of records)
     group(one(record, m.sourceF), one(record, m.objectiveF), one(record, m.fearedF))
-      .paths.push({ record, stakeholder: byId.get(one(record, m.stakeholderF)), gaps: scenarioGaps(tax, study, record) });
+      .paths.push({ record, stakeholder: byId.get(one(record, m.stakeholderF)), gaps: scenarioGaps(tax, study, record), also: also.get(record.id)! });
 
-  for (const c of scenarioCandidates(tax, study)) {
-    // A record that names no objective serves any pair of its source, so it covers the
-    // candidate too - offering it again would propose what is already written.
-    const covered = records.some((r) => one(r, m.sourceF) === c.source.id && one(r, m.fearedF) === c.feared.id
-      && one(r, m.stakeholderF) === c.stakeholder.id && [c.objective.id, ""].includes(one(r, m.objectiveF)));
-    if (!covered) group(c.source.id, c.objective.id, c.feared.id).open.push(c);
+  for (const g of groups.values()) for (const e of g.paths.flatMap((p) => p.also)) {
+    const r = ratingOf(e, m.severityF);
+    if (r !== null && r > (g.gravity ?? 0)) g.gravity = r;
   }
+
+  // A record out of scope whose path another one in scope covers decides nothing: it was
+  // joined into that one, or replaced by it.
+  for (const { record } of excludedRecords(tax, study, m).filter(({ record: x }) => !records.some((r) => one(r, m.sourceF) === one(x, m.sourceF)
+    && one(r, m.stakeholderF) === one(x, m.stakeholderF) && [one(r, m.fearedF), ...also.get(r.id)!.map((e) => e.id)].includes(one(x, m.fearedF)))))
+    group(one(record, m.sourceF), one(record, m.objectiveF), one(record, m.fearedF)).excluded.push({ record, stakeholder: byId.get(one(record, m.stakeholderF)) });
+  for (const c of openCandidates(tax, study)) group(c.source.id, c.objective.id, c.feared.id).open.push(c);
   return [...groups.values()].sort((a, b) =>
     Number(b.paths.length > 0) - Number(a.paths.length > 0) || (b.gravity ?? 0) - (a.gravity ?? 0));
 }
+
+/** Whether a group has to do with a feared event: its own, or one its paths lead to as well. */
+export const groupLeadsTo = (g: ScenarioGroup, event: string): boolean =>
+  g.feared?.id === event || g.paths.some((p) => p.also.some((e) => e.id === event));
 
 /** The values a scenario adopted from a candidate starts with. Gravity is the feared
  *  event's; likelihood stays open, because workshop 4 is what answers it. */

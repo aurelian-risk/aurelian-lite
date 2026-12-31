@@ -10,7 +10,7 @@
 import { pathToFileURL } from "node:url";
 
 const need = (n) => { const v = process.env[n]; if (!v) { console.error(`set ${n}`); process.exit(2); } return v; };
-const { chainOf, coverageOf, deriveInputs, measureEfficacyOf, stepDefence, stepPotential } = await import(pathToFileURL(need("MOD_Q")).href);
+const { chainOf, coverageOf, deriveInputs, scenarioDamages, measureEfficacyOf, stepDefence, stepPotential } = await import(pathToFileURL(need("MOD_Q")).href);
 const { simulate, draw, lognormalOf } = await import(pathToFileURL(need("MOD_MC")).href);
 const { DEFAULT_TAXONOMY } = await import(pathToFileURL(need("MOD_TAX")).href);
 const { treatmentEffect, residualPos } = await import(pathToFileURL(need("MOD_T")).href);
@@ -948,6 +948,90 @@ const plain = vulnOf(undefined);
     sc.swings.filter((w) => w.key.startsWith("step:")).map((w) => w.key).join() === "step:s1");
   ok("a stronger gate means less loss", sc.swings.find((w) => w.key === "step:s1").inverse);
 }
+
+// ── one attack, several damages ─────────────────────────────────────────────
+{
+  const N = 60000, close = (a, b, tol = 0.04) => Math.abs(a - b) <= tol * Math.max(Math.abs(a), Math.abs(b), 1e-9);
+  const ev = (id, severity, more = {}) => rec(id, "feared_event", { name: id, severity, ...more });
+  const SS = (id, fe) => rec(id, "strategic_scenario", { name: id, feared_event: fe });
+  const op = (id, ss) => rec(id, "operational_scenario", { name: id, strategic_scenario: ss, difficulty: 2 });
+  const st = (o, id, order, tactic, preds = [], leads = []) => rec(id, "kill_chain_step", { name: id, operational_scenario: o, step_order: order, tactic, predecessors: preds, leads_to: leads });
+  const sees = (id, ids) => rec(id, "security_measure", { name: id, measure_type: "Detective", status: "Implemented", implementation_level: 4, covers: ids });
+  const base = [ev("A", 3), ev("B", 4), SS("ss", "A"), op("o", "ss")];
+  const fork = (a = ["A"], b = ["B"]) => [st("o", "in", 1, "Initial Access"), st("o", "mid", 2, "Lateral Movement", ["in"]),
+    st("o", "take", 3, "Exfiltration", ["mid"], a), st("o", "lock", 4, "Impact", ["mid"], b)];
+  const cal = DEFAULT_CALIBRATION;
+  // Five attempts a year instead of the derived one in ten: the shares compared below are
+  // per attempt, and a rare attack leaves too few of them to compare.
+  const run = (entities, id = "o", on = true, often = false) => {
+    const s = study(entities), d = deriveInputs(s, tax, entities.find((e) => e.id === id), on, cal);
+    if (often) d.inputs = { ...d.inputs, attemptRate: R(4, 5, 6) };
+    return { d, r: simulate(d.inputs, N, d.chain, undefined, cal.time, d.damages) };
+  };
+  const by = (r, id) => r.damages.items.find((x) => x.id === id);
+
+  // What was there before computes as before.
+  const plain = [...base, st("o", "in", 1, "Initial Access"), st("o", "take", 2, "Exfiltration", ["in"])];
+  const same = plain.map((e) => (e.id === "take" ? { ...e, values: { ...e.values, leads_to: ["A"] } } : e));
+  ok("a chain that names no damage carries none", !run(plain).d.damages);
+  ok("naming the scenario's own event at the end changes not one figure", JSON.stringify(run(plain).r) === JSON.stringify(run(same).r));
+
+  const two = run([...base, ...fork()]);
+  ok("a fork lists both damages, gravest first", two.d.damages.items.map((x) => x.id).join() === "B,A");
+  ok("an attacker who gets through does both", two.r.damages.all === 1 && two.r.damages.partly === 0, JSON.stringify(two.r.damages));
+  // The point of it: the same two damages as copies of one chain.
+  const copy = [ev("A", 3), ev("B", 4), SS("sa", "A"), SS("sb", "B"), op("oa", "sa"), op("ob", "sb"),
+    st("oa", "a1", 1, "Initial Access"), st("oa", "a2", 2, "Lateral Movement", ["a1"]), st("oa", "a3", 3, "Exfiltration", ["a2"]),
+    st("ob", "b1", 1, "Initial Access"), st("ob", "b2", 2, "Lateral Movement", ["b1"]), st("ob", "b3", 3, "Impact", ["b2"])];
+  const ca = run(copy, "oa"), cb = run(copy, "ob");
+  ok("each damage is as frequent as in a scenario of its own", close(by(two.r, "A").perYear, ca.r.lef) && close(by(two.r, "B").perYear, cb.r.lef),
+    `${by(two.r, "A").perYear} ${ca.r.lef} ${by(two.r, "B").perYear} ${cb.r.lef}`);
+  ok("...while the attack is counted once", close(two.r.lef, ca.r.lef) && two.r.lef < 0.6 * (ca.r.lef + cb.r.lef));
+  ok("the direct losses add up", close(by(two.r, "A").loss + by(two.r, "B").loss + two.r.damages.followOn, two.r.ale.mean, 1e-6));
+  const followB = meanOfLn(cb.d.inputs.cascadingImpact) * (cb.d.inputs.cascadingLikelihood.mode);
+  ok("the follow-on loss is the gravest damage's, once", close(two.r.damages.followOn / two.r.lef, followB, 0.12), `${two.r.damages.followOn / two.r.lef} ${followB}`);
+  ok("a year with both is worse than two separate years", two.r.ale.p99 > Math.max(ca.r.ale.p99, cb.r.ale.p99));
+
+  // The strategic event does not vanish because a branch names another one.
+  const half = run([...base, ...fork([], ["B"])]);
+  ok("the scenario's own event stays on the branch that names nothing", half.d.damages.items.map((x) => x.id).sort().join() === "A,B"
+    && scenarioDamages(study([...base, ...fork([], ["B"])]), tax, base[3]).find((x) => x.event.id === "A").steps.join() === "take");
+  ok("a damage out of scope is none", !run([ev("A", 3), ev("B", 4, { scope: "out of scope" }), SS("ss", "A"), op("o", "ss"), ...fork([], ["B"])]).d.damages?.items.some((x) => x.id === "B"));
+
+  // Gates.
+  const g1 = run([...base, ...fork(), guard("g", ["mid"])]), g2 = run([...base, ...fork(), guard("g", ["lock"])]);
+  ok("a gate before the fork holds both", by(g1.r, "A").perYear < 0.9 * by(two.r, "A").perYear && by(g1.r, "B").perYear < 0.9 * by(two.r, "B").perYear);
+  ok("a gate on one branch holds that branch", close(by(g2.r, "A").perYear, by(two.r, "A").perYear) && by(g2.r, "B").perYear < 0.9 * by(two.r, "B").perYear && g2.r.damages.partly > 0);
+  ok("...and lowers the loss, not the number of attacks", close(g2.r.lef, two.r.lef) && g2.r.ale.mean < two.r.ale.mean);
+  ok("every attempt is accounted for", [two, g1, g2].every(({ r }) => near(r.blockedAtBaseline + r.breaks.reduce((a, b) => a + b.p, 0) + r.vuln, 1, 1e-9)));
+
+  // The race. One damage at the end, told by the clock, must be the plain race.
+  const line = (last) => [...base, st("o", "in", 1, "Initial Access"), st("o", "mid", 2, "Lateral Movement", ["in"]),
+    st("o", "mid2", 3, "Collection", ["mid"]), st("o", "end", 4, "Impact", ["mid2"], last), sees("eye", ["in", "mid"])];
+  const one = run(line([]), "o", true, true), both = run(line(["A", "B"]), "o", true, true);
+  ok("two damages at one end lose the race as often as one", close(one.r.vuln, both.r.vuln, 0.015) && one.r.detected > 0.01, `${one.r.vuln} ${both.r.vuln}`);
+  ok("...and are caught as often", close(one.r.detected, both.r.detected, 0.02) && close(one.r.seenLate, both.r.seenLate, 0.02), `${one.r.detected} ${both.r.detected} ${one.r.seenLate} ${both.r.seenLate}`);
+  // First the data, then - days later - the encryption, with somebody watching the exfiltration.
+  const seq = (m) => [...base, st("o", "in", 1, "Initial Access"), st("o", "take", 2, "Exfiltration", ["in"], ["A"]),
+    st("o", "move", 3, "Lateral Movement", ["take"]), st("o", "more", 4, "Discovery", ["move"]), st("o", "lock", 5, "Impact", ["more"], ["B"]), ...m];
+  const blind = run(seq([])), watched = run(seq([sees("eye", ["take"])]));
+  ok("an alert after the first damage can still prevent the second", blind.r.damages.partly < watched.r.damages.partly && by(watched.r, "B").perYear < by(blind.r, "B").perYear
+    && close(by(watched.r, "A").perYear, by(blind.r, "A").perYear), JSON.stringify(watched.r.damages));
+  const forkSeen = run([...base, ...fork(), sees("eye", ["take"])]);
+  ok("an alert at the end of one branch counts on the other", forkSeen.d.chain.find((c) => c.id === "take").interrupt > 0);
+
+  // The rest of the model reads the same runs.
+  const s2 = study([...base, ...fork(), guard("g", ["lock"])]);
+  const eff = treatmentEffect(s2, tax, base[2], cal);
+  // The matrix runs 4000 years, some 400 of them with an attack: a tenth is its grain.
+  ok("preventing the second damage moves gravity, not likelihood", eff.frequency < 0.1 && eff.magnitude > 0.1, JSON.stringify(eff));
+  const sens = sensitivityOf(two.d.inputs, two.d.chain, 8000, undefined, cal.time, two.d.damages);
+  ok("the tornado walks the direct loss of both", sens.swings.find((w) => w.key === "directImpact").high > sens.base);
+  const dbl = { ...two.d.inputs, directImpact: { ...two.d.inputs.directImpact, min: 2 * two.d.inputs.directImpact.min, mode: 2 * two.d.inputs.directImpact.mode, max: 2 * two.d.inputs.directImpact.max } };
+  const rDbl = simulate(dbl, N, two.d.chain, undefined, cal.time, two.d.damages);
+  ok("an overridden loss is split between the damages", close(by(rDbl, "A").loss / by(rDbl, "B").loss, by(two.r, "A").loss / by(two.r, "B").loss, 0.25) && by(rDbl, "A").loss > 1.4 * by(two.r, "A").loss);
+}
+function meanOfLn(r) { const { mu, sigma } = lognormalOf(r); return Math.exp(mu + sigma * sigma / 2); }
 
 console.log(`\n${pass}/${pass + fail} quantification assertions passed · ${fail} failed`);
 process.exit(fail ? 1 : 0);

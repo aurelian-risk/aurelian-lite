@@ -2,10 +2,10 @@
 // Relationship graph as a FOCUS / ego-network: one node sits at the centre and only
 // its DIRECT neighbours fan out around it (coloured by workshop group, shaped by entity
 // type, edges labelled with the relation + direction). Click a neighbour to re-centre on
-// it; search to jump anywhere; ← Back walks the trail. This is deliberately different from
+// it; search to jump anywhere; ← {tr("ui.chart.back", "Back")} walks the trail. This is deliberately different from
 // the three left→right methodology flows (Flow, Attack paths, Kill chain) — it is for
 // exploring "what is connected to X", not the linear progression.
-import { useEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { t as tr, tn } from "../domain/i18n";
 import type { EntityRecord, Study, Taxonomy } from "../domain/types";
 import { buildGraph, spreadOut, type GNode } from "../domain/graph";
@@ -13,6 +13,26 @@ import { getType, groupLabel } from "../domain/taxonomy";
 import { foldScope, getNudges, setNudges } from "../domain/viewstate";
 import { EntityInfoPanel } from "./EntityInfoPanel";
 import { EntityModal } from "./EntityModal";
+
+// Use the same font for wrapping and drawing. Split an identifier only if
+// it cannot fit on a line of its own.
+function wrapName(label: string, width: number, ctx: CanvasRenderingContext2D) {
+  const result: string[] = [];
+  let line = "";
+  for (const word of label.trim().split(/\s+/)) {
+    if (line && ctx.measureText(line + " " + word).width > width) {
+      result.push(line);
+      line = "";
+    }
+    if (line) line += " ";
+    if (ctx.measureText(word).width <= width) line += word;
+    else for (const ch of word) {
+      if (ctx.measureText(line + ch).width > width) { result.push(line); line = ""; }
+      line += ch;
+    }
+  }
+  return [...result, line];
+}
 
 const FR = 16, NR = 11; // focus + neighbour radii
 
@@ -44,6 +64,8 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
   const [q, setQ] = useState("");
   const [modal, setModal] = useState<EntityRecord | null>(null);
   const [size, setSize] = useState({ w: 900, h: 560 });
+  const [compact, setCompact] = useState(false);
+  const measure = useMemo(() => document.createElement("canvas").getContext("2d")!, []);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -60,7 +82,7 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
   const fociSet = useMemo(() => new Set(foci.map((f) => f.id)), [foci]);
   const primary = foci[foci.length - 1] ?? null; // last picked drives the legend + docked detail
 
-  // Plain click focuses a single node (and records history for ← Back); Shift-click
+  // Plain click focuses a single node and records history. Shift-click
   // (additive) toggles the node in a multi-focus selection so several egos show at once.
   const goTo = (id: string, additive = false) => {
     setInspect(null);  // focusing from the index / re-centring closes the detail box; only a node click opens it
@@ -134,6 +156,7 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
   // Drag handlers for a node; a click that doesn't move fires onTap (inspect / add-focus).
   const nodeDrag = (id: string, onTap: (shift: boolean) => void) => ({
     onPointerDown: (e: ReactPointerEvent) => {
+      if ((e.target as Element).closest("text")) return;
       e.stopPropagation();
       (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
       const o = offsets.current.get(id) ?? { x: 0, y: 0, vx: 0, vy: 0 };
@@ -184,26 +207,76 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
   // beside it, so it is wide and flat, and two of them side by side collide long before
   // two above each other do. Measured against the label, not the dot.
   const CLEAR_X = 92, CLEAR_Y = 30;
-  /** Room a label takes beside its node: 24 characters at 10.5px, plus the gap and the
-   *  halo stroke. Deliberately generous - a label cut off at the edge is worse than one
-   *  that turns inward a little early. */
-  const LABEL_W = 172;
+  // A tall diagram should open at its focus. Inspection and dragging leave
+  // the reader's scroll position alone.
+  useLayoutEffect(() => {
+    const pane = wrapRef.current;
+    if (pane) pane.scrollTop = Math.max(0, (pane.scrollHeight - pane.clientHeight) / 2);
+  }, [focusIds, compact, size.w]);
+
 
   if (nodes.length === 0) {
     return <div className="empty"><h3>{tr('ui.graph.nothing-to-show-yet', 'Nothing to show yet')}</h3>{tr('ui.graph.add-entities-in-the', 'Add entities in the workshops — the graph grows with them.')}</div>;
   }
 
-  const cx = size.w / 2, cy = size.h / 2;
+  const cx = size.w / 2;
   const k = scene.neigh.length;
   const nF = foci.length;
+  const narrow = size.w < 600;
+  const labelWidth = Math.max(72, Math.min(205, size.w * (narrow ? .43 : .25)));
+  const focusWidth = Math.max(64, Math.min(174, size.w * (narrow ? .31 : .22)));
+  measure.font = "12px system-ui";
+  const names = scene.neigh.map(e => wrapName(e.node.label, labelWidth, measure));
+  measure.font = "bold 13px system-ui";
+  const titles = foci.map(f => wrapName(f.label, focusWidth, measure));
+  const crowded = size.w < 720 || k > 8 || nF > 1 ||
+    [...names, ...titles].some(rows => rows.length > 2);
+  const keyed = crowded && compact;
+  const columns = crowded && !compact;
+  measure.font = "11px system-ui";
+  const relations = scene.neigh.map(e => {
+    if (!columns) return [];
+    const rels = new Set([...e.conn.values()].flatMap(c => [...c.rels]));
+    return wrapName([...rels].join(" · "), labelWidth, measure);
+  });
+  let height = crowded ? size.h : Math.max(360, size.h);
+  const cy = height / 2;
   const fpos = new Map<string, { x: number; y: number; ang: number }>();
   const pos = new Map<string, { x: number; y: number }>();
   // Fill the pane: spread to within a label-sized margin of each edge. Elliptical, so the
   // wide-but-short graph area is used horizontally instead of leaving a small circle adrift.
-  const rx = Math.max(150, size.w / 2 - 175);
-  const ry = Math.max(110, size.h / 2 - 80);
+  const rx = keyed ? Math.max(50, cx - 40) : Math.max(100, cx - labelWidth - 32);
+  const ry = keyed ? Math.max(40, cy - 36) : Math.max(70, cy - 80);
 
-  if (nF <= 1) {
+  if (columns) {
+    // Names sit outside the fan of edges. Give each pair its own row, tall
+    // enough for the longer of its two names, even on a narrow phone.
+    const perRow = narrow ? 1 : 2;
+    const counts = names.map((lines, i) => lines.length + relations[i].length);
+    const rows = Array.from({ length: Math.ceil(k / perRow) }, (_, i) =>
+      Math.max(56, 14 + 16 * Math.max(...counts.slice(i * perRow, (i + 1) * perRow))));
+    const rowTotal = rows.reduce((a, b) => a + b, 0);
+    const focusRows = titles.map(name => 58 + name.length * 17);
+    const focusTotal = focusRows.reduce((a, b) => a + b, 0);
+    height = Math.max(height, rowTotal + 20, focusTotal + 20);
+    const gap = Math.min(28, (height - rowTotal - 20) / Math.max(1, rows.length));
+    let y = (height - rowTotal - gap * rows.length) / 2;
+    rows.forEach((h, row) => {
+      for (let col = 0; col < perRow; col++) {
+        const e = scene.neigh[row * perRow + col];
+        if (!e) break;
+        const inset = labelWidth + 32;
+        pos.set(e.node.id, { x: narrow || col ? size.w - inset : inset, y: y + (h + gap) / 2 });
+      }
+      y += h + gap;
+    });
+    const space = Math.min(85, (height - focusTotal - 20) / nF);
+    y = (height - focusTotal - space * nF) / 2;
+    foci.forEach((f, i) => {
+      fpos.set(f.id, { x: narrow ? focusWidth / 2 + 10 : cx, y: y + 23 + space / 2, ang: 0 });
+      y += focusRows[i] + space;
+    });
+  } else if (nF <= 1) {
     // Single ego: focus dead centre, neighbours around it on the full ellipse.
     if (foci[0]) fpos.set(foci[0].id, { x: cx, y: cy, ang: -Math.PI / 2 });
     const c = scene.neigh.length;
@@ -253,14 +326,14 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
   // they land on top of each other. Relieve the crowding afterwards rather than complicate
   // the placement: the arrangement the layout intended survives, and only the overlap goes.
   // The foci carry the structure and are pinned. Deterministic - see graph.ts.
-  {
-    const marginX = 96, marginY = 46;
+  if (!columns) {
+    const marginX = keyed ? 34 : labelWidth + 28, marginY = keyed ? 32 : 46;
     const laid = spreadOut(
       [...[...fpos].map(([id, p]) => ({ id, x: p.x, y: p.y, fixed: true })),
         ...[...pos].map(([id, p]) => ({ id, x: p.x, y: p.y }))],
-      CLEAR_X,
-      { x0: marginX, y0: marginY, x1: Math.max(marginX + 1, size.w - marginX), y1: Math.max(marginY + 1, size.h - marginY) },
-      80, CLEAR_Y,
+      keyed ? 32 : CLEAR_X,
+      { x0: marginX, y0: marginY, x1: Math.max(marginX + 1, size.w - marginX), y1: Math.max(marginY + 1, height - marginY) },
+      80, keyed ? 28 : CLEAR_Y,
     );
     for (const p of laid) if (pos.has(p.id)) pos.set(p.id, { x: p.x, y: p.y });
   }
@@ -310,16 +383,19 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
       </aside>
       <div className="graph-main">
         <div className="graph-legend">
-          {history.length > 0 && nF <= 1 && <button className="btn ghost sm" onClick={back}>← Back</button>}
+          {history.length > 0 && nF <= 1 && <button className="btn ghost sm" onClick={back}>← {tr("ui.chart.back", "Back")}</button>}
           {nF > 1
-            ? <span className="item"><b style={{ color: "var(--fg)" }}>{nF} focuses</b>&nbsp;<span style={{ color: "var(--fg-subtle)" }}>· click a node to inspect · double-click to re-centre · Shift-click to add / remove</span></span>
+            ? <span className="item"><b style={{ color: "var(--fg)" }}>{nF} {tr("ui.chart.focus", "focuses")}</b>&nbsp;<span style={{ color: "var(--fg-subtle)" }}>{tr("ui.graph.click-to-inspect", "· click to inspect · double-click to re-centre · Shift-click to compare")}</span></span>
             : primary && <span className="item"><b style={{ color: "var(--fg)" }}>{primary.label}</b>&nbsp;<span style={{ color: "var(--fg-subtle)" }}>· {tn("ui.graph.relationships", k, "{0} relationship", "{0} relationships")} {tr("ui.graph.click-to-inspect", "· click to inspect · double-click to re-centre · Shift-click to compare")}</span></span>}
           {nF > 1 && <button className="btn ghost sm" onClick={() => setFocusIds(primary ? [primary.id] : [])}>{tr('ui.graph.clear-extra', 'Clear extra')}</button>}
+          {crowded && <button className="btn sm graph-compact" aria-pressed={compact} onClick={() => setCompact(v => !v)}>
+            {compact ? tr("ui.graph.names", "Show names") : tr("ui.graph.compact", "Compact view")}
+          </button>}
           {nudged && <button className="btn ghost sm" onClick={resetNudges}
             title={tr('ui.graph.put-every-node-back', 'Put every node back where the layout puts it')}>{tr('ui.graph.reset-positions', 'Reset positions')}</button>}
         </div>
         <div className="graph-wrap" ref={wrapRef}>
-          <svg>
+          <svg style={{ height }}>
             <defs>
               <marker id="ego-arrow" markerWidth="8" markerHeight="8" refX="6.5" refY="3.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0.7 L7 3.5 L0 6.3 z" fill="context-stroke" /></marker>
             </defs>
@@ -340,11 +416,11 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
                 const x1 = fp.x + ux * FR, y1 = fp.y + uy * FR, x2 = np.x - ux * NR, y2 = np.y - uy * NR;
                 return (
                   <g key={"e-" + fid + "-" + e.node.id}>
-                    <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--border-strong)" strokeWidth={1.2} strokeOpacity={0.5}
+                    <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--border-strong)" strokeWidth={1.2} strokeOpacity={0.85}
                       markerEnd={c.out ? "url(#ego-arrow)" : undefined} markerStart={c.in ? "url(#ego-arrow)" : undefined} />
-                    {labelled && (
-                      <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 2} textAnchor="middle" fontSize={9.5} fill="var(--fg-subtle)"
-                        style={{ pointerEvents: "none", userSelect: "none", paintOrder: "stroke" }} stroke="var(--bg-0)" strokeWidth={3}>
+                    {labelled && !crowded && (
+                      <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 2} textAnchor="middle" fontSize={11} fill="var(--fg-subtle)"
+                        style={{ userSelect: "text", paintOrder: "stroke" }} stroke="var(--bg-0)" strokeWidth={3}>
                         {[...c.rels].join(" / ")}
                       </text>
                     )}
@@ -362,31 +438,34 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
                 stroke="var(--primary)" strokeWidth={1.6} strokeOpacity={0.6} markerEnd="url(#ego-arrow)" />;
             })}
             {/* neighbour nodes */}
-            {scene.neigh.map((e) => {
+            {scene.neigh.map((e, index) => {
               const np0 = pos.get(e.node.id); if (!np0) return null;
               const np = off(e.node.id, np0);
               const t = getType(tax, e.node.type);
-              // Outward from the centre, so a label leans away from the graph rather than
-              // across it - unless the edge is nearer than the label is long, where outward
-              // means clipped. Then it turns inward, where there is room.
-              const anchorEnd = np.x + LABEL_W > size.w ? true : np.x - LABEL_W < 0 ? false : np.x < cx;
+              // Keep labels outside their connecting lines.
+              const anchorEnd = columns ? !narrow && index % 2 === 0 : np.x < cx;
               const isShared = e.conn.size > 1;
+              const x = anchorEnd ? -(NR + 5) : NR + 5;
+              const text = names[index];
+              const firstLine = 4 - (text.length + relations[index].length - 1) * 8;
               const isInspect = inspect === e.node.id;
               return (
                 <g key={e.node.id} transform={`translate(${np.x},${np.y})`} style={{ cursor: "grab" }}
                   {...nodeDrag(e.node.id, (shift) => shift ? goTo(e.node.id, true) : inspectNode(e.node.id))}
-                  onDoubleClick={() => goTo(e.node.id)}>
+                  onDoubleClick={ev => { if (!(ev.target as Element).closest("text")) goTo(e.node.id); }}>
                   {isInspect && <circle r={NR + 5} fill="none" stroke="var(--primary)" strokeWidth={1.4} strokeDasharray="3 3" opacity={0.9} />}
                   {shapeEl(shapeIx.get(e.node.type) ?? 0, NR, { fill: e.node.color, fillOpacity: 0.92, stroke: isShared ? "var(--primary)" : "var(--bg-0)", strokeWidth: isShared ? 2.5 : 2 }, <title>{(t?.label ?? e.node.type)}: {e.node.label}</title>)}
-                  <text x={anchorEnd ? -(NR + 5) : NR + 5} y={4} textAnchor={anchorEnd ? "end" : "start"} fontSize={10.5} fill="var(--fg)"
-                    style={{ pointerEvents: "none", userSelect: "none", paintOrder: "stroke" }} stroke="var(--bg-0)" strokeWidth={3}>
-                    {e.node.label.length > 24 ? e.node.label.slice(0, 24) + "…" : e.node.label}
-                  </text>
+                  {keyed ? <text className="graph-num" y={-17} textAnchor="middle">{index + 1}</text> :
+                    <text textAnchor={anchorEnd ? "end" : "start"} className="graph-name" aria-label={e.node.label}>
+                      {text.map((line, i) => <tspan key={i} x={x} y={firstLine + i * 16}>{line}</tspan>)}
+                      {relations[index].map((line, i) => <tspan key={"rel" + i} x={x} y={firstLine + (text.length + i) * 16}
+                        fontSize={11} fill="var(--fg-muted)">{line}</tspan>)}
+                    </text>}
                 </g>
               );
             })}
             {/* focus nodes */}
-            {foci.map((f) => {
+            {foci.map((f, index) => {
               const fp = off(f.id, fpos.get(f.id)!);
               const t = getType(tax, f.type);
               const isPrimary = primary?.id === f.id;
@@ -394,12 +473,12 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
               return (
                 <g key={"f-" + f.id} transform={`translate(${fp.x},${fp.y})`} style={{ cursor: "grab" }}
                   {...nodeDrag(f.id, (shift) => shift ? goTo(f.id, true) : inspectNode(f.id))}
-                  onDoubleClick={() => setModal(study.entities.find((en) => en.id === f.id) ?? null)}>
+                  onDoubleClick={ev => { if (!(ev.target as Element).closest("text")) setModal(study.entities.find((en) => en.id === f.id) ?? null); }}>
                   {isInspect && <circle r={FR + 6} fill="none" stroke="var(--primary)" strokeWidth={1.6} strokeDasharray="3 3" opacity={0.9} />}
                   {shapeEl(shapeIx.get(f.type) ?? 0, FR, { fill: f.color, fillOpacity: 0.95, stroke: isPrimary ? "var(--fg)" : "var(--primary)", strokeWidth: 3 }, <title>{(t?.label ?? f.type)}: {f.label}</title>)}
-                  <text x={0} y={FR + 15} textAnchor="middle" fontSize={12.5} fontWeight={700} fill="var(--fg)"
-                    style={{ pointerEvents: "none", userSelect: "none", paintOrder: "stroke" }} stroke="var(--bg-0)" strokeWidth={4}>
-                    {f.label.length > 30 ? f.label.slice(0, 30) + "…" : f.label}
+                  <text x={0} y={FR + 15} textAnchor="middle" fontFamily="system-ui" fontSize={13} fontWeight={700} aria-label={f.label} fill="var(--fg)"
+                    style={{ userSelect: "text", paintOrder: "stroke" }} stroke="var(--bg-0)" strokeWidth={4}>
+                    {keyed ? "F" + (index + 1) : titles[index].map((line, i) => <tspan key={i} x={0} dy={i ? 17 : 0}>{line}</tspan>)}
                   </text>
                 </g>
               );
@@ -407,6 +486,18 @@ export function GraphView({ tax, study }: { tax: Taxonomy; study: Study }) {
             {nF === 1 && k === 0 && <text x={cx} y={cy + FR + 34} textAnchor="middle" fontSize={10.5} fill="var(--fg-subtle)" style={{ paintOrder: "stroke" }} stroke="var(--bg-0)" strokeWidth={3}>no relationships yet</text>}
           </svg>
         </div>
+        {keyed && <div className="graph-key">
+          {foci.map((f, i) => <button key={f.id} onClick={() => inspectNode(f.id)} aria-pressed={inspect === f.id}>
+            <b>F{i + 1}</b><span>{f.label}</span>
+          </button>)}
+          {scene.neigh.map((e, i) => <button key={e.node.id} aria-pressed={inspect === e.node.id}
+            onClick={ev => ev.shiftKey ? goTo(e.node.id, true) : inspectNode(e.node.id)}
+            onDoubleClick={ev => { if (!(ev.target as Element).closest("text")) goTo(e.node.id); }}>
+            <b>{i + 1}</b><span>{e.node.label}
+              {[...e.conn].map(([id, c]) => <small key={id}>F{foci.findIndex(f => f.id === id) + 1} {c.in && c.out ? "↔" : c.out ? "→" : "←"} {[...c.rels].join(" / ")}</small>)}
+            </span>
+          </button>)}
+        </div>}
       </div>
       {dockId && (
         <div className="detail-dock">

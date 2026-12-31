@@ -71,11 +71,16 @@ export const STIX_RULES: StixRule[] = [
     note: "A mitigation becomes a preventive measure, recommended, carrying its ATT&CK id so the technique-fit checks read it.",
     fields: {
       name: { from: "property", path: "name" },
-      description: { from: "property", path: "description" },
+      description: { from: "compose", parts: [{ path: "description" }], id: "Id" },
       measure_type: { from: "const", value: "Preventive" },
       status: { from: "const", value: "Recommended" },
       mitigations: { from: "extId" },
     },
+  },
+  // The second reading of the same type, chosen in the dialog.
+  {
+    stixType: "course-of-action", entityType: "requirement", catalog: true, fields: {},
+    note: "A published set of mitigations becomes a framework: each a requirement, out of scope until taken up, that a measure can fulfil.",
   },
 ];
 
@@ -91,7 +96,7 @@ export const STIX_NOT_MAPPED: Record<string, string> = {
   "report": "the report's text belongs in the document corpus; its objects are what is walked",
   "note": "commentary on other objects",
   "opinion": "commentary on other objects",
-  "vulnerability": "a CVE is below the study's level; a technique that exploits it is the step",
+  "vulnerability": "a CVE or a class of weakness is not a record of its own; the technique that exploits it is the step, and a control against it names it",
   "infrastructure": "the attacker's infrastructure is not a supporting asset of the organisation",
   "location": "used to filter, not imported",
   "grouping": "a container; its members are what is walked",

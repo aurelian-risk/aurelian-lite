@@ -11,6 +11,7 @@ import type {
 import { DEFAULT_TAXONOMY, getType, recordTitle, reconcileTaxonomy, settleScope } from "./taxonomy";
 import { reconcileCalibration, type Calibration } from "./calibration";
 import { scopeValue, deleteChange } from "./scope";
+import { applyPlan, type MergePlan } from "./mergepaths";
 import { loadRaw, saveState } from "./persistence";
 import { BUNDLED_FRAMEWORKS, isPristineSample, makeSampleStudy } from "../profile";
 import { relabelStudy } from "./relabel";
@@ -21,11 +22,11 @@ import type { Framework } from "./frameworks";
 const isSample = (s: Study): boolean => s.sample === true || isPristineSample(s);
 import { appendAll, appendLog, diffValues, entryKey, getEditor, hasHistory, hashValues, sealLog, STUDY_SCOPE, verdictText, verifyLog, type LogInput } from "./audit";
 
-function uid(): ID {
+export function uid(): ID {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return "id-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
-function nowISO(): string { return new Date().toISOString(); }
+export function nowISO(): string { return new Date().toISOString(); }
 
 export function emptyStudy(name: string, organization = "", scope = ""): Study {
   const ts = nowISO();
@@ -287,6 +288,9 @@ export interface StoreState {
    *  everything scope.ts says goes with it. One entry per record, all in the same instant,
    *  so the log reads as the single decision it was rather than as five separate edits. */
   setScope: (ids: ID[], inPlay: boolean, comment?: string) => void;
+  /** Join two scenarios as planned (domain/mergepaths.ts): one step in the log's eyes,
+   *  one entry per record it touches. */
+  mergeScenarios: (plan: MergePlan, comment: string, retired: string) => void;
   deleteEntity: (id: ID, comment?: string) => void;
   /** Bring requirements recorded under a publisher's internal identifier to the readable
    *  one this catalogue carries beside it. */
@@ -523,6 +527,26 @@ export const useStore = create<StoreState>((set, get) => ({
       });
       if (!entries.length) return study;
       return { ...study, entities, log: appendAll(study.log, entries) };
+    });
+  },
+  mergeScenarios: (plan, comment, retired) => {
+    const tax = get().taxonomy;
+    mutateActive(get, set, (study) => {
+      const ts = nowISO(), entries: LogInput[] = [];
+      const was = new Map(study.entities.map((e) => [e.id, e])), out = new Set(plan.retire);
+      const joined = applyPlan(study, plan);
+      const entities = joined.entities.map((e) => {
+        const before = was.get(e.id);
+        if (!before) { entries.push({ ...stamp(tax, e, ts), kind: "create", comment, state: hashValues(e.values) }); return e; }
+        const sv = out.has(e.id) ? scopeValue(tax, e, false) : null;
+        const values = sv ? { ...e.values, [sv.key]: sv.value } : e.values;
+        const changes = diffValues(before.values, values);
+        if (!changes.length) return before;
+        const next = { ...e, values, updatedAt: ts };
+        entries.push({ ...stamp(tax, next, ts), kind: "update", changes, comment: sv ? retired : comment, state: hashValues(values) });
+        return next;
+      });
+      return entries.length ? { ...joined, entities, log: appendAll(study.log, entries) } : study;
     });
   },
   deleteEntity: (id, comment) => {

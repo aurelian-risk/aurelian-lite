@@ -57,6 +57,22 @@ export function DistInput({ label, sub, value, onChange, unit, lo, hi, log = fal
   const toFrac = (v: number) => clamp(((log ? Math.log10(Math.max(v, lo)) : v) - Llo) / (Lhi - Llo), 0, 1);
   const toVal = (f: number) => { const x = Llo + clamp(f, 0, 1) * (Lhi - Llo); return log ? Math.pow(10, x) : x; };
 
+  const slider = (key: "min" | "mode" | "max", name: string) => {
+    const low = key === "min" ? lo : key === "mode" ? value.min : value.mode;
+    const high = key === "max" ? hi : key === "mode" ? value.max : value.mode;
+    return {
+      role: "slider", "aria-label": label + " · " + name,
+      "aria-valuemin": low, "aria-valuemax": high, "aria-valuenow": value[key],
+      "aria-valuetext": fmtVal(value[key], unit), title: name + " · " + fmtVal(value[key], unit),
+      onKeyDown: (e: React.KeyboardEvent) => {
+        const dir = ["ArrowUp", "ArrowRight"].includes(e.key) ? 1 : ["ArrowDown", "ArrowLeft"].includes(e.key) ? -1 : 0;
+        if (!dir && e.key !== "Home" && e.key !== "End") return;
+        e.preventDefault();
+        const v = dir ? toVal(toFrac(value[key]) + dir * (e.shiftKey ? 0.05 : 0.01)) : e.key === "Home" ? low : high;
+        onChange({ ...value, [key]: clamp(v, low, high) });
+      },
+    };
+  };
   const startDrag = (which: "min" | "mode" | "max") => (e: React.PointerEvent) => {
     e.preventDefault(); e.stopPropagation();
     const move = (ev: PointerEvent) => {
@@ -68,8 +84,8 @@ export function DistInput({ label, sub, value, onChange, unit, lo, hi, log = fal
       else r.mode = clamp(v, r.min, r.max);
       onChange(r);
     };
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   };
 
   // Grab the curve body and slide the WHOLE distribution left/right - min, mode
@@ -84,8 +100,8 @@ export function DistInput({ label, sub, value, onChange, unit, lo, hi, log = fal
       const d = clamp((ev.clientX - startX) / rect.width, -f0.min, 1 - f0.max);
       onChange({ ...value, min: toVal(f0.min + d), mode: toVal(f0.mode + d), max: toVal(f0.max + d) });
     };
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   };
 
   // Shape slider (optional, its own track so nothing overlaps): drag left for a
@@ -98,8 +114,8 @@ export function DistInput({ label, sub, value, onChange, unit, lo, hi, log = fal
   const startShapeDrag = (e: React.PointerEvent) => {
     e.preventDefault(); setLamFromX(e.clientX);
     const move = (ev: PointerEvent) => setLamFromX(ev.clientX);
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   };
 
   // PERT (beta) density polygon across the axis (figurative live preview). lambda
@@ -155,9 +171,9 @@ export function DistInput({ label, sub, value, onChange, unit, lo, hi, log = fal
             <polygon points={poly} fill={accent} fillOpacity={0.18} stroke={accent} strokeWidth={0.6} vectorEffect="non-scaling-stroke" />
           </svg>
           <span className="di-range" style={{ left: `${fMin}%`, width: `${Math.max(0, fMax - fMin)}%`, background: `color-mix(in oklch, ${accent} 30%, transparent)` }} onPointerDown={startPan} title={tr('ui.distinput.drag-to-slide-the', 'Drag to slide the whole distribution')} />
-          <button type="button" className="di-h di-h-min" style={{ left: `${fMin}%`, borderColor: accent }} onPointerDown={startDrag("min")} aria-label="minimum" />
-          <button type="button" className="di-h di-h-mode" style={{ left: `${fMode}%`, background: accent }} onPointerDown={startDrag("mode")} aria-label="most likely" />
-          <button type="button" className="di-h di-h-max" style={{ left: `${fMax}%`, borderColor: accent }} onPointerDown={startDrag("max")} aria-label="maximum" />
+          <button type="button" className="di-h di-h-min" style={{ left: `${fMin}%`, borderColor: accent }} onPointerDown={startDrag("min")} {...slider("min", value.dist === "lognormal" ? "P5" : tr("ui.range.min", "minimum"))} />
+          <button type="button" className="di-h di-h-mode" style={{ left: `${fMode}%`, background: accent }} onPointerDown={startDrag("mode")} {...slider("mode", value.dist === "lognormal" ? "P50" : tr("ui.range.mode", "most likely"))} />
+          <button type="button" className="di-h di-h-max" style={{ left: `${fMax}%`, borderColor: accent }} onPointerDown={startDrag("max")} {...slider("max", value.dist === "lognormal" ? "P95" : tr("ui.range.max", "maximum"))} />
         </div>
       </div>
       {shape && (

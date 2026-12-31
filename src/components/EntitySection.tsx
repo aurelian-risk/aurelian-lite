@@ -16,8 +16,6 @@ import { ThreatBadge } from "./ThreatMap";
 import { EntityModal } from "./EntityModal";
 import { Icon, Overlay, ScaleBadge, ScaleBars, useDismissOnEscape } from "./ui";
 
-const clip = (s: string, n = 90) => (s.length > n ? s.slice(0, n) + "…" : s);
-
 /** Records shown per incoming relation before the rest fold behind a "+n more". */
 const BACKREF_PREVIEW = 12;
 
@@ -28,7 +26,7 @@ const BACKREF_PREVIEW = 12;
 // (harness/table-width.mjs) to fail in both directions at once: a badge column paid rent
 // on 150px it does not use while a column of chips wrapped its rows to ten lines. The
 // numbers below are that measurement rounded - what each field type wants to show one
-// value on one line, chips truncated.
+// value on one line, with longer values wrapping.
 const COL_WIDTH: Record<FieldType, number> = {
   number: 80,
   boolean: 96,
@@ -38,7 +36,7 @@ const COL_WIDTH: Record<FieldType, number> = {
   text: 156,
   textarea: 156,   // never a column today (columnFields drops it), sized for completeness
   ref: 156,        // one chip
-  multiref: 164,   // two chips and a "+n", each chip clipped to a readable stub
+  multiref: 164,   // two chips and a "+n", wrapped within the cell
 };
 /** Floor for the name column, and the only thing the table's min-width adds to the sum of
  *  its value columns. There is no allowance for the trailing spacer: it is empty, and in a
@@ -142,7 +140,7 @@ function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onTo
       );
     }
     default:
-      return <span>{clip(String(value ?? ""), 60) || <span className="hint">—</span>}</span>;
+      return <span>{String(value ?? "") || <span className="hint">—</span>}</span>;
   }
 }
 
@@ -369,16 +367,16 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
                   <Fragment key={r.id}>
                     <tr className={"row-clickable" + (isOpen ? " expanded" : "") + (draggableRows ? " row-drag" : "") + (arrived === r.id ? " row-revealed" : "")}
                       data-id={r.id}
-                      draggable={draggableRows || undefined}
-                      onDragStart={draggableRows ? (e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
                       onClick={() => setExpanded(isOpen ? null : r.id)}>
                       <td>
                         <div className="name">
+                          {draggableRows && <span className="drag-grip" draggable title={tr("ui.chain.drag", "Drag to a tactic")}
+                            onDragStart={e => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; }}>⠿</span>}
                           <span className={"caret" + (isOpen ? " open" : "")}><Icon.chevron /></span>
                           {recordTitle(type, r)}
                         </div>
                         {typeof r.values.description === "string" && r.values.description && (
-                          <div className="desc">{clip(r.values.description)}</div>
+                          <div className="desc">{r.values.description}</div>
                         )}
                       </td>
                       {threat && <td><ThreatOf type={type} record={r} th={threat} /></td>}
@@ -644,7 +642,7 @@ function EntityDetail({ type, record, tax, study, color, onEdit, onDelete, onOpe
       const v = e.values[f.key];
       const ids = f.type === "multiref" ? (Array.isArray(v) ? (v as string[]) : []) : v ? [v as string] : [];
       if (!ids.includes(record.id)) continue;
-      const rel = fieldRelation(f);
+      const rel = fieldRelation(f, et);
       const key = `${et.key}::${rel}`;
       const g = backGroups.get(key);
       if (g) g.ids.push(e.id);
@@ -751,7 +749,7 @@ function EntityDetail({ type, record, tax, study, color, onEdit, onDelete, onOpe
         );
       })()}
       {histOpen && <ChangeHistoryModal tax={tax} study={study} record={record} onClose={() => setHistOpen(false)} />}
-      <div className="detail-meta mono">updated {new Date(record.updatedAt).toLocaleString()}</div>
+      <div className="detail-meta mono">{tr("ui.detail.updated", "Updated")} {new Date(record.updatedAt).toLocaleString()}</div>
     </div>
   );
 }

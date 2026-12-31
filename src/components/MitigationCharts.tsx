@@ -56,7 +56,7 @@ export function MitigationCharts({ tax, study, color }: { tax: Taxonomy; study: 
       const cov = coverageOf(study, tax, op, cal);
       // What becomes of an attempt on this chain, from the traversal itself.
       const d = deriveInputs(study, tax, op, true, cal);
-      const r = simulate(d.inputs, RING_ITER, d.chain, undefined, cal.time);
+      const r = simulate(d.inputs, RING_ITER, d.chain, undefined, cal.time, d.damages);
       const outcome = { caught: r.detected, through: r.vuln, resisted: Math.max(0, 1 - r.detected - r.vuln) };
       return {
         id: op.id, name: recordTitle(opType, op), cov, outcome,

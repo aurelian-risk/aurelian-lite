@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0 · Copyright (c) Aurelian-Risk
 // Dependency-free UI primitives (icons, dialog, scale, multi-select).
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t as tr, getLanguage, onLanguageChange } from "../domain/i18n";
 import { scaleColor } from "../domain/viz";
@@ -252,4 +252,42 @@ export function MultiSelect({
       )}
     </div>
   );
+}
+
+// Keep the popup in its trigger's DOM subtree for keyboard order and outside-click
+// handling. The browser's top layer escapes short, overflow-clipped table panels.
+export function AnchoredMenu({ children, className = "menu-pop", width }: {
+  children: ReactNode; className?: string; width?: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    const trigger = menu?.parentElement?.querySelector(":scope > button");
+    if (!menu || !trigger || !menu.showPopover) return;
+    menu.popover = "manual";
+    menu.showPopover();
+    const place = () => {
+      const r = trigger.getBoundingClientRect();
+      const available = window.innerHeight - r.bottom - 16;
+      const up = available < Math.min(280, menu.scrollHeight) && r.top > available;
+      const x = className.startsWith("facet-pop") ? r.left : r.right - menu.offsetWidth;
+      menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + "px";
+      menu.style.maxHeight = Math.max(80, Math.min(400, up ? r.top - 16 : available)) + "px";
+      menu.style.top = Math.max(8, Math.min(up ? r.top - menu.offsetHeight - 6 : r.bottom + 6,
+        window.innerHeight - menu.offsetHeight - 8)) + "px";
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(trigger);
+    observer.observe(menu);
+    window.addEventListener("resize", place);
+    document.addEventListener("scroll", place, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      document.removeEventListener("scroll", place, true);
+      if (menu.matches(":popover-open")) menu.hidePopover();
+    };
+  }, [className]);
+  return <div ref={ref} className={className} style={{ width }}>{children}</div>;
 }

@@ -7,7 +7,7 @@ import { t as tr, tn } from "../domain/i18n";
 import type { EntityRecord, Study, Taxonomy } from "../domain/types";
 import { getType, recordTitle } from "../domain/taxonomy";
 import { lintStudy, sortChecks, type Severity } from "../domain/lint";
-import { scenarioCandidates } from "../domain/scenarios";
+import { openCandidates } from "../domain/scenarios";
 import { EntityModal } from "./EntityModal";
 
 // Read through the lookup at CALL time, not built once at import: a table built when the
@@ -29,7 +29,7 @@ export function CompletenessView({ tax, study, onCandidates }: {
   // What the links already offer for a feared event no scenario uses.
   const offered = new Map<string, number>();
   if (failing.some((c) => c.id === "feared-unused"))
-    for (const c of scenarioCandidates(tax, study)) offered.set(c.feared.id, (offered.get(c.feared.id) ?? 0) + 1);
+    for (const c of openCandidates(tax, study)) offered.set(c.feared.id, (offered.get(c.feared.id) ?? 0) + 1);
   const totalIssues = failing.reduce((n, c) => n + c.affected.length, 0);
 
   return (
@@ -38,10 +38,10 @@ export function CompletenessView({ tax, study, onCandidates }: {
         <h2>{tr('ui.completeness.quality-checks', 'Quality checks')}</h2>
         <p className="hint">{tr('ui.completeness.completeness-gaps-in-the', 'Completeness gaps in the analysis, with the affected items and how to close them. Everything here is derived from the study - fixing the data clears the check.')}</p>
         <div className="lint-summary">
-          <span className={"lint-pill " + (totalIssues ? "warn" : "ok")}>{totalIssues ? `${totalIssues} open items` : "No gaps found"}</span>
-          {counts.high > 0 && <span className="lint-pill sev-high">{counts.high} high</span>}
-          {counts.medium > 0 && <span className="lint-pill sev-medium">{counts.medium} medium</span>}
-          {counts.low > 0 && <span className="lint-pill sev-low">{counts.low} low</span>}
+          <span className={"lint-pill " + (totalIssues ? "warn" : "ok")}>{totalIssues ? tn("ui.checks.open", totalIssues, "{0} open item", "{0} open items") : tr("ui.checks.clear", "No gaps found")}</span>
+          {counts.high > 0 && <span className="lint-pill sev-high">{counts.high} {sevLabel("high").toLowerCase()}</span>}
+          {counts.medium > 0 && <span className="lint-pill sev-medium">{counts.medium} {sevLabel("medium").toLowerCase()}</span>}
+          {counts.low > 0 && <span className="lint-pill sev-low">{counts.low} {sevLabel("low").toLowerCase()}</span>}
         </div>
       </div>
 
@@ -72,7 +72,7 @@ export function CompletenessView({ tax, study, onCandidates }: {
 
       {passing.length > 0 && (
         <div className="lint-passing">
-          <div className="lint-sub">Passing checks ({passing.length})</div>
+          <div className="lint-sub">{tr("ui.checks.passed", "Passing checks")} ({passing.length})</div>
           <div className="lint-pass-grid">
             {passing.map((c) => <div key={c.id} className="lint-pass">✓ {c.title}</div>)}
           </div>

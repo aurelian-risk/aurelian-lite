@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { t as tr, tn } from "../domain/i18n";
 import type { Study, Taxonomy } from "../domain/types";
 import { getType, groupLabel, recordTitle, typeLabel } from "../domain/taxonomy";
-import { weave, hops, labelOf, extId, tacticsOf, type StixIndex, type Projected, type Touch, type StixRule } from "../domain/stix";
+import { weave, hops, labelOf, ownId, tacticsOf, type StixIndex, type Projected, type Touch, type StixRule } from "../domain/stix";
 import { TACTICS } from "../domain/mitre";
 
 /** The colour of the workshop a STIX type lands in; unmapped types are grey. */
@@ -247,7 +247,7 @@ export function Weave({ ix, tax, ids, ruleFor }: { ix: StixIndex; tax: Taxonomy;
             const col = colourOf(tax, ruleFor(o.type));
             const sub = o.type === "attack-pattern" ? tacticsOf(o)[0] ?? "" : o.type;
             const alone = layout.blocks.some((b) => b.disjoint && b.ids[0] === id);
-            const head = extId(o) ? `${extId(o)} ` : "";
+            const head = ownId(o) ? `${ownId(o)} ` : "";
             // Fit by measure, not by count: the id is mono at ~7 px a glyph, the name
             // sans at ~7.3 px at this size; the box has 182 px for both. The clip is the
             // belt to this brace.

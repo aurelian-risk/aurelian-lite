@@ -4,6 +4,7 @@
 //  • Multiple series : pass `axisLabels` + `series` (one polygon each, with a
 //    legend) - e.g. threat actors compared across rating scores.
 // Falls back to bars when a radar would not read well (<3 or >8 axes).
+import { useState } from "react";
 import { polar } from "../domain/viz";
 import { t as tr } from "../domain/i18n";
 
@@ -13,6 +14,7 @@ export interface RadarSeries { label: string; color: string; values: number[]; s
 export function RadarChart({ axes, axisLabels, series, accent = "var(--teal-bright)" }: {
   axes?: RadarAxis[]; axisLabels?: string[]; series?: RadarSeries[]; accent?: string;
 }) {
+  const [picked, setPicked] = useState<number | null>(null);
   const multi = !!(series && axisLabels);
   const labels = multi ? axisLabels! : (axes ?? []).map((a) => a.label);
   const n = labels.length;
@@ -50,7 +52,7 @@ export function RadarChart({ axes, axisLabels, series, accent = "var(--teal-brig
     );
   }
 
-  const cx = 210, cy = 126, R = 84;
+  const cx = 140, cy = 140, R = 110;
   const ring = (f: number) => Array.from({ length: n }, (_, i) => polar(cx, cy, R * f, i * 360 / n).join(",")).join(" ");
   const ptsFor = (vals: number[]) => vals.map((v, i) => polar(cx, cy, R * Math.max(0.02, v), i * 360 / n));
 
@@ -58,39 +60,39 @@ export function RadarChart({ axes, axisLabels, series, accent = "var(--teal-brig
 
   return (
     <div className="radar-wrap">
-      <svg viewBox="0 0 420 256" className="radar-svg" role="img">
+      <svg viewBox="0 0 280 280" className="radar-svg" role="img">
         {[0.25, 0.5, 0.75, 1].map((f) => <polygon key={f} points={ring(f)} fill="none" stroke="var(--border)" />)}
         {labels.map((_, i) => { const [x, y] = polar(cx, cy, R, i * 360 / n); return <line key={i} x1={cx} y1={cy} x2={x} y2={y} stroke="var(--border)" />; })}
         {seriesList.map((s, si) => {
           const pts = ptsFor(s.values);
           return (
-            <g key={si}>
+            <g key={si} opacity={picked === null || picked === si || !seriesList[picked] ? 1 : 0.1}>
               <polygon points={pts.map((p) => p.join(",")).join(" ")}
                 fill={s.color} fillOpacity={multi ? 0.12 : 0.18} stroke={s.color} strokeWidth={2} />
               {pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={3} fill={s.color} />)}
             </g>
           );
         })}
-        {labels.map((lb, i) => {
-          const [x, y] = polar(cx, cy, R + 20, i * 360 / n);
-          const anchor = Math.abs(x - cx) < 8 ? "middle" : x > cx ? "start" : "end";
-          const single = !multi ? (axes ?? [])[i] : null;
-          const sub = single?.sub && single.sub.length > 14 ? single.sub.slice(0, 13) + "…" : single?.sub;
-          return (
-            <text key={i} x={x} y={y} textAnchor={anchor} className="radar-lbl">
-              <tspan x={x} dy={0} className="radar-lbl-main">{lb.length > 18 ? lb.slice(0, 17) + "…" : lb}</tspan>
-              {!multi && single && <tspan x={x} dy={13} className="radar-lbl-sub">{Math.round(single.value * 100)}%{sub ? ` · ${sub}` : ""}</tspan>}
-            </text>
-          );
+        {labels.map((_, i) => {
+          const [x, y] = polar(cx, cy, R + 16, i * 360 / n);
+          return <text key={i} x={x} y={y + 5} textAnchor="middle" className="radar-lbl-main" fontSize={14}>{i + 1}</text>;
         })}
       </svg>
-      {multi && (
-        <div className="radar-legend">
-          {series!.map((s, si) => (
-            <span className="rl-item" key={si}><i style={{ background: s.color }} />{s.label}{s.sub ? <em>{s.sub}</em> : null}</span>
-          ))}
-        </div>
-      )}
+      <div className="radar-data">
+        {multi && <div className="radar-legend">
+          {seriesList.map((s, i) => <button key={i} className="rl-item" aria-pressed={picked === i}
+            onClick={() => setPicked(picked === i ? null : i)}>
+            <i style={{ background: s.color }} />{s.label}
+          </button>)}
+          {picked !== null && <button className="btn ghost sm" onClick={() => setPicked(null)}>{tr("ui.chart.clear", "Show all")}</button>}
+        </div>}
+        {labels.map((lb, i) => <div className="radar-axis" key={i}>
+          <b>{i + 1}</b><span>{lb}{!multi && axes?.[i].sub && <small>{axes[i].sub}</small>}</span>
+          <div>{seriesList.map((s, j) => <span key={j} className="radar-score" data-picked={picked === j} title={s.label}>
+            <i style={{ background: s.color }} /><span className="sr-only">{s.label} </span>{Math.round(s.values[i] * 100)}%
+          </span>)}</div>
+        </div>)}
+      </div>
     </div>
   );
 }

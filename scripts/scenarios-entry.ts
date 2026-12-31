@@ -9,3 +9,5 @@ export { lintStudy } from "../src/domain/lint";
 export { reportMarkdown } from "../src/domain/clipboard";
 export { parseBundle } from "../src/domain/persistence";
 export { makeSampleStudy } from "../src/profile";
+export * from "../src/domain/mergepaths";
+export { riskDamages, scenarioDamages } from "../src/domain/quantModel";

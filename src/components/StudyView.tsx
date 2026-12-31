@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0 · Copyright (c) Aurelian-Risk
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { sectorLabel } from "../domain/sectorLabels";
 import { t as tr } from "../domain/i18n";
 import { groupDescription, groupLabel, groupShort } from "../domain/taxonomy";
 import { ecosystemType } from "../domain/ecosystem";
@@ -30,7 +31,7 @@ import { CompletenessView } from "./CompletenessView";
 import { EMPTY_SEARCH, SearchSheet, type SearchState } from "./SearchSheet";
 import { CanvasView } from "./CanvasView";
 import { DataMenu } from "./DataMenu";
-import { Icon, useDismissOnEscape } from "./ui";
+import { AnchoredMenu, Icon, useDismissOnEscape } from "./ui";
 
 const reportSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "study";
 
@@ -42,23 +43,23 @@ function ReportMenu({ tax, study }: { tax: Taxonomy; study: Study }) {
   const slug = reportSlug(study.name);
   return (
     <div style={{ position: "relative" }}>
-      <button className="btn sm" title={tr('ui.study.generate-a-report-of', 'Generate a report of this study')} onClick={() => setOpen((o) => !o)}>
+      <button className="btn sm" title={tr('ui.study.generate-a-report-of', 'Generate a report of this study')} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <Icon.doc /> {tr('ui.study.report', 'Report')}
       </button>
       {open && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={() => setOpen(false)} />
-          <div className="menu-pop">
+          <AnchoredMenu>
             <div className="menu-label">{tr('ui.study.report', 'Report')}</div>
             <button className="menu-item stacked" onClick={() => { setOpen(false); openReportHtml(reportHtml(tax, study), `${slug}-report.html`); }}>
               <Icon.doc />
-              <span className="mi-text"><span>{tr('ui.study.open-in-browser-html', 'Open in browser (HTML)')}</span><span className="menu-hint">rendered · print-ready · new tab</span></span>
+              <span className="mi-text"><span>{tr('ui.study.open-in-browser-html', 'Open in browser (HTML)')}</span><span className="menu-hint">{tr("ui.study.print", "rendered · print-ready · new tab")}</span></span>
             </button>
             <button className="menu-item stacked" onClick={() => { setOpen(false); downloadText(`${slug}-report.md`, reportMarkdown(tax, study)); }}>
               <Icon.download />
-              <span className="mi-text"><span>{tr('ui.study.download-markdown', 'Download Markdown')}</span><span className="menu-hint">.md file</span></span>
+              <span className="mi-text"><span>{tr('ui.study.download-markdown', 'Download Markdown')}</span><span className="menu-hint">{tr("ui.study.md", ".md file")}</span></span>
             </button>
-          </div>
+          </AnchoredMenu>
         </>
       )}
     </div>
@@ -74,7 +75,7 @@ function CopyButton({ getText }: { getText: () => string }) {
   };
   return (
     <button className="btn sm" onClick={onClick} title={tr('ui.study.copy-this-workshop-as', 'Copy this workshop as LLM-ready context')}>
-      {done ? <><Icon.check /> Copied</> : <><Icon.copy /> Copy for LLM</>}
+      {done ? <><Icon.check /> {tr("ui.study.copied", "Copied")}</> : <><Icon.copy /> {tr("ui.study.copy", "Copy for LLM")}</>}
     </button>
   );
 }
@@ -123,12 +124,11 @@ export function StudyView({ onBack }: { onBack: () => void }) {
   return (
     <div className="main">
       <div className="topbar">
-        <button className="btn ghost sm" onClick={back}>← Studies</button>
+        <button className="btn ghost sm" onClick={back}>← {tr("ui.nav.studies", "Studies")}</button>
         <div>
           <div className="title">{study.name}</div>
-          <div className="sub">{study.organization || "no organization"}{study.sector ? ` · ${study.sector}` : ""}</div>
+          <div className="sub">{study.organization || tr("ui.study.no-org", "no organization")}{study.sector ? ` · ${sectorLabel(study.sector)}` : ""}</div>
         </div>
-        <span className="spacer" />
         <button className="btn ghost sm gs-open" onClick={() => setSearching(true)}
           title={tr("ui.search.open-title", "Search every workshop of this study (Ctrl K)")}>
           <Icon.search /> {tr("ui.search.search", "Search")}
@@ -140,15 +140,10 @@ export function StudyView({ onBack }: { onBack: () => void }) {
       {searching && <SearchSheet tax={tax} study={study} state={search} onState={setSearch} onClose={() => setSearching(false)}
         onGoto={(g, id) => { setTab(g); setReveal((r) => ({ id, n: (r?.n ?? 0) + 1 })); }} />}
 
-      {/* The workshop bar: the seven workshops as one row of equal steps - the method's
-          own order, numbered, the open one underlined in its colour - and the three
-          views of the whole study as a separate switch on the right. One row at any
-          width: below 1180 px the steps keep their number and shorten their name, below
-          900 px only the open step keeps a name at all. */}
       <nav className="ws-tabs" aria-label={tr("ui.study.workshops", "Workshops")}>
         <div className="ws-steps" role="tablist">
           {tax.groups.map((g, i) => (
-            <button key={g.key} role="tab" aria-selected={tab === g.key} className={"ws-tab" + (tab === g.key ? " active" : "")}
+            <button key={g.key} role="tab" aria-label={groupLabel(g)} aria-selected={tab === g.key} className={"ws-tab" + (tab === g.key ? " active" : "")}
               style={{ ["--ws" as string]: g.color }} onClick={() => setTab(g.key)} title={groupDescription(g) || groupLabel(g)}>
               <span className="num">{i + 1}</span>
               <span className="t-title">{groupLabel(g)}</span>
@@ -187,7 +182,7 @@ export function StudyView({ onBack }: { onBack: () => void }) {
             <div className="group-toolbar">
               {groupDescription(activeGroup) && (
                 <div className="guide" style={{ flex: 1, marginBottom: 0 }}>
-                  <strong>{groupLabel(activeGroup)}.</strong> {groupDescription(activeGroup)}.
+                  <strong>{groupLabel(activeGroup)}</strong> {groupDescription(activeGroup)}.
                 </div>
               )}
               <CopyButton getText={() => workshopMarkdown(tax, study, activeGroup.key)} />

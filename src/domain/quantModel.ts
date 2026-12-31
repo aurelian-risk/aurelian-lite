@@ -5,11 +5,12 @@
 // Only the loss magnitudes stay as user-estimated distributions. Each factor
 // carries its provenance so the tree can show where it comes from.
 import type { EntityRecord, Study, Taxonomy } from "./types";
-import { tn } from "./i18n";
+import { settingLabel } from "./sectorLabels";
+import { t as tr, tn } from "./i18n";
 import { getType, isSetBack, scaleLabel, scaleMax } from "./taxonomy";
 import { stepFields } from "./killchain";
 import { effectClassOf, type EffectClass, defendsStep } from "./controls";
-import { lognormalOf, PERT_LAMBDA, type ChainStep, type QuantInputs, type Range } from "./montecarlo";
+import { lognormalOf, PERT_LAMBDA, type ChainStep, type Damage, type DamageSet, type QuantInputs, type Range } from "./montecarlo";
 import { DEFAULT_CALIBRATION, READINESS_DEFAULT, type Calibration } from "./calibration";
 import { demandOf, type DemandBreakdown, type DemandStep } from "./demand";
 import { attemptsPerYear, RATE_SPREAD, type FrequencyBreakdown, type Pull } from "./frequency";
@@ -90,7 +91,9 @@ export function stepPotential(tax: Taxonomy, st: StepCov, cal: Calibration = DEF
   return stepCoverage(st.measures.filter(defendsStep).map((m) => measureEfficacyInForce(tax, m, cal)));
 }
 export interface Coverage { mitigated: number; total: number; impl: number; value: number; steps: StepCov[] }
-export interface Refs { op: EntityRecord; strategic?: EntityRecord; riskSource?: EntityRecord; fearedEvent?: EntityRecord }
+export interface Refs { op: EntityRecord; strategic?: EntityRecord; riskSource?: EntityRecord; fearedEvent?: EntityRecord;
+  /** Every damage, where the chain names its own. */
+  damages?: EntityRecord[] }
 /** One effect class's contribution to ONE factor. The tree shows the factors and where
  *  they come from; this says which class of measure moved which of them, and by how much.
  *  Without it a reader sees that the bill fell and cannot tell whether that was fewer
@@ -125,6 +128,8 @@ export interface Derived {
   /** How the bar was arrived at. Absent where the scenario models no chain and the
    *  `difficulty` rating carried on instead. */
   demand?: DemandBreakdown;
+  /** Present where the chain names its damages; handed to the simulation with the chain. */
+  damages?: DamageSet;
   /** Which effect class moved which factor. Empty for the inherent derivation, where by
    *  definition nothing did. */
   channels: Partial<Record<keyof QuantInputs, ChannelTerm[]>>;
@@ -269,7 +274,10 @@ function durationOf(sc: StepCov, cal: Calibration): Range {
   return cal.time.stepDays[tactic] ?? cal.time.stepDaysDefault;
 }
 
-export function chainOf(tax: Taxonomy, cov: Coverage, ctlBase: number, cal: Calibration = DEFAULT_CALIBRATION): ChainStep[] | undefined {
+export function chainOf(tax: Taxonomy, cov: Coverage, ctlBase: number, cal: Calibration = DEFAULT_CALIBRATION,
+  /** Where the chain names its damages: the bar of the branch a step is on, and detection
+   *  counted on every step, because the end of one branch can still stop another. */
+  branches?: Map<string, number>): ChainStep[] | undefined {
   if (!cov.steps.length) return undefined;
   const { stepType } = chainTypes(tax);
   const sf = stepType ? stepFields(stepType) : null;
@@ -334,14 +342,14 @@ export function chainOf(tax: Taxonomy, cov: Coverage, ctlBase: number, cal: Cali
     join: n.sc.step.values.join === "any" ? "any" : "all",
     // Only what RESISTS here builds a barrier. A detective or corrective measure on this
     // step is not a wall the attacker has to climb.
-    gate: n.sc.prevention > 0 ? around(c01(ctlBase + cal.effect.prevention * n.sc.prevention), cal.demand.spread) : null,
+    gate: n.sc.prevention > 0 ? around(c01((branches?.get(n.sc.step.id) ?? ctlBase) + cal.effect.prevention * n.sc.prevention), cal.demand.spread) : null,
     // Detection buys an interruption, and only as far as somebody responds to it. On the
     // objective itself there is nothing left to interrupt - that value goes to magnitude.
     // Watched = the detective measures' combined efficacy; whether the alert is in time
     // is the race, run in the engine with `detect`, `duration` and the inputs' response
     // time. On the objective there is nothing left to interrupt.
-    interrupt: isPred.has(n.sc.step.id) ? c01(n.sc.detection) : 0,
-    detect: isPred.has(n.sc.step.id) ? detectBandOf(tax, n.sc, cal) : null,
+    interrupt: branches || isPred.has(n.sc.step.id) ? c01(n.sc.detection) : 0,
+    detect: branches || isPred.has(n.sc.step.id) ? detectBandOf(tax, n.sc, cal) : null,
     duration: durationOf(n.sc, cal),
     terminal: !isPred.has(n.sc.step.id),
     ...(causeOf(tax, n.sc, cal) ? { group: causeOf(tax, n.sc, cal) } : {}),
@@ -369,6 +377,84 @@ export function causeOf(tax: Taxonomy, sc: StepCov, cal: Calibration = DEFAULT_C
   return best?.cause;
 }
 
+/** One feared event a scenario leads to, and the steps of its chain that bring it about. */
+export interface ScenarioDamage { event: EntityRecord; steps: string[] }
+
+/** What one attack on this scenario does, gravest first.
+ *
+ *  A step can name the feared events it leads to. The one the strategic scenario names
+ *  always belongs to the list: at the step that names it, otherwise at the end of the
+ *  chain - on the branches that name nothing, or on every branch if all of them do. An
+ *  event taken out of scope is not a damage. Without a single step that names one, this is
+ *  the strategic scenario's event alone, as it always was. */
+export function scenarioDamages(study: Study, tax: Taxonomy, op: EntityRecord, steps?: EntityRecord[]): ScenarioDamage[] {
+  const { stepType, parentF } = chainTypes(tax);
+  const stratF = getType(tax, op.type)?.fields.find((f) => f.type === "ref" && f.refType);
+  const main = refOne(study, refOne(study, op, stratF?.key ?? "strategic_scenario"), "feared_event");
+  const own = steps ?? (stepType && parentF ? study.entities.filter((e) => e.type === stepType.key && e.values[parentF.key] === op.id && !isSetBack(tax, e)) : []);
+  const byId = new Map(study.entities.map((e) => [e.id, e]));
+  const at = new Map<string, string[]>();
+  const naming = new Set<string>();
+  for (const s of own) for (const id of idList(s.values.leads_to)) {
+    const ev = byId.get(id);
+    if (!ev || ev.type !== "feared_event" || isSetBack(tax, ev)) continue;
+    naming.add(s.id);
+    (at.get(id) ?? at.set(id, []).get(id)!).push(s.id);
+  }
+  if (main && !at.has(main.id) && (!at.size || !isSetBack(tax, main))) {
+    const ends = endsOf(tax, own);
+    const silent = ends.filter((id) => !naming.has(id));
+    at.set(main.id, silent.length ? silent : ends);
+  }
+  const severity = (e: EntityRecord) => scaleRatio(tax, e, "severity");
+  return [...at].map(([id, st]) => ({ event: byId.get(id)!, steps: st }))
+    .sort((a, b) => severity(b.event) - severity(a.event) || Number(b.event === main) - Number(a.event === main)).slice(0, 30);
+}
+const idList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** The prerequisites of each step inside its own scenario; a chain that declares none at
+ *  all is a straight line in step order, as `chainOf` reads it. */
+export function predsIn(tax: Taxonomy, steps: EntityRecord[]): Map<string, string[]> {
+  const { stepType } = chainTypes(tax);
+  const sf = stepType ? stepFields(stepType) : null;
+  const own = new Set(steps.map((s) => s.id));
+  const out = new Map(steps.map((s) => [s.id, sf ? idList(s.values[sf.predField.key]).filter((id) => id !== s.id && own.has(id)) : []]));
+  if ([...out.values()].every((p) => !p.length)) {
+    const key = sf?.orderField.key;
+    const line = [...steps].sort((a, b) => (key ? Number(a.values[key] ?? 0) - Number(b.values[key] ?? 0) : 0));
+    line.forEach((s, i) => { if (i) out.set(s.id, [line[i - 1].id]); });
+  }
+  return out;
+}
+export function endsOf(tax: Taxonomy, steps: EntityRecord[]): string[] {
+  const used = new Set([...predsIn(tax, steps).values()].flat());
+  const ends = steps.filter((s) => !used.has(s.id)).map((s) => s.id);
+  return ends.length || !steps.length ? ends : [steps[steps.length - 1].id];
+}
+/** Which damages lie ahead of each step, for a chain that names any. A measure on a step
+ *  with several of them works against all of them. */
+export function damagesAhead(tax: Taxonomy, steps: EntityRecord[], damages: ScenarioDamage[]): Map<string, EntityRecord[]> {
+  const preds = predsIn(tax, steps), out = new Map<string, EntityRecord[]>();
+  for (const d of damages) for (const id of wayTo(preds, d.steps)) (out.get(id) ?? out.set(id, []).get(id)!).push(d.event);
+  return out;
+}
+/** Every feared event a strategic scenario leads to through the scenarios implementing it,
+ *  gravest first. */
+export function riskDamages(study: Study, tax: Taxonomy, strat: EntityRecord): EntityRecord[] {
+  const out = new Map<string, EntityRecord>();
+  for (const op of study.entities) if (op.type === "operational_scenario" && op.values.strategic_scenario === strat.id && !isSetBack(tax, op))
+    for (const d of scenarioDamages(study, tax, op)) out.set(d.event.id, d.event);
+  const main = refOne(study, strat, "feared_event");
+  if (main && !out.has(main.id)) out.set(main.id, main);
+  return [...out.values()].sort((a, b) => scaleRatio(tax, b, "severity") - scaleRatio(tax, a, "severity"));
+}
+/** The steps an attacker takes to get to any of `targets`, those included. */
+function wayTo(preds: Map<string, string[]>, targets: string[]): Set<string> {
+  const seen = new Set<string>(), todo = [...targets];
+  while (todo.length) { const s = todo.pop()!; if (seen.has(s)) continue; seen.add(s); todo.push(...(preds.get(s) ?? [])); }
+  return seen;
+}
+
 /** Every measure attached to this scenario, whether it is anchored ON the chain (it
  *  covers one of the steps) or AT the assets the chain goes after (it protects one of
  *  them). Deterrence, avoidance and recovery act on the scenario as a whole rather than
@@ -388,6 +474,21 @@ export function linkedMeasures(study: Study, tax: Taxonomy, cov: Coverage): Enti
   };
   return study.entities.filter((m) => m.type === measureType.key
     && (hits(m, coversF.key, stepIds) || (protectsF ? hits(m, protectsF.key, assetIds) : false)));
+}
+
+/** The damages with the three loss factors the tree shows for them: the direct losses
+ *  added up, the follow-on loss of the gravest. */
+function damageSet(items: Omit<Damage, "share">[]): DamageSet {
+  const sum = (k: "min" | "mode" | "max") => items.reduce((a, d) => a + d.direct[k], 0);
+  const means = items.map((d) => meanOf(d.direct)), all = means.reduce((a, b) => a + b, 0) || 1;
+  const { dist } = items[0].direct;
+  return {
+    items: items.map((d, i) => ({ ...d, share: means[i] / all })),
+    derived: {
+      directImpact: { min: sum("min"), mode: sum("mode"), max: sum("max"), ...(dist ? { dist } : {}) },
+      cascadingLikelihood: items[0].follow, cascadingImpact: items[0].followLoss,
+    },
+  };
 }
 
 /** Scale a three-point estimate by a factor, keeping its shape. */
@@ -442,13 +543,12 @@ function demandStepsOf(study: Study, tax: Taxonomy, cov: Coverage, strat: Entity
 }
 
 /** Why this organisation, as far as the declared objectives can tell. */
-function pullOf(study: Study, rs: EntityRecord | undefined, fe: EntityRecord | undefined): Pull {
+function pullOf(study: Study, rs: EntityRecord | undefined, events: (EntityRecord | undefined)[]): Pull {
   if (!rs) return "none";
   const objectives = study.entities.filter((e) => e.values.risk_origin === rs.id && Array.isArray(e.values.aims_at));
   if (!objectives.length) return "none";
-  const target = fe?.values.business_asset;
-  if (typeof target !== "string") return "noMatch";
-  return objectives.some((o) => (o.values.aims_at as unknown[]).includes(target)) ? "declared" : "noMatch";
+  const targets = events.map((fe) => fe?.values.business_asset).filter((x) => typeof x === "string");
+  return objectives.some((o) => targets.some((x) => (o.values.aims_at as unknown[]).includes(x))) ? "declared" : "noMatch";
 }
 
 /** Derive all Monte-Carlo inputs for one operational scenario. `withControls`
@@ -459,11 +559,17 @@ export function deriveInputs(study: Study, tax: Taxonomy, op: EntityRecord, with
   const stratF = opT?.fields.find((f) => f.type === "ref" && f.refType);
   const strat = refOne(study, op, stratF?.key ?? "strategic_scenario");
   const rs = refOne(study, strat, "risk_origin");
-  const fe = refOne(study, strat, "feared_event");
+  const cov = coverageOf(study, tax, op, cal);
+  // One damage at the end of the chain is the plain case, and stays the plain calculation.
+  const steps = cov.steps.map((s) => s.step);
+  const named = steps.some((s) => idList(s.values.leads_to).length) ? scenarioDamages(study, tax, op, steps) : [];
+  const ends = named.length === 1 ? endsOf(tax, steps) : [];
+  const several = named.length > 1 || (named.length === 1 && (ends.length !== named[0].steps.length || ends.some((id) => !named[0].steps.includes(id))));
+  // The gravest damage stands for the scenario wherever one severity is asked for.
+  const fe = named.length ? named[0].event : refOne(study, strat, "feared_event");
 
   const diffR = scaleRatio(tax, op, "difficulty");
   const capR = scaleRatio(tax, rs, "capability"), sevR = scaleRatio(tax, fe, "severity");
-  const cov = coverageOf(study, tax, op, cal);
 
   // Each effect class acts on its own factor. Deterrence and avoidance work at the front
   // of the chain (fewer attempts, less contact), recovery at the back (a smaller bill).
@@ -488,7 +594,7 @@ export function deriveInputs(study: Study, tax: Taxonomy, op: EntityRecord, with
     activity: scaleRatio(tax, rs, "activity"),
     resources: scaleRatio(tax, rs, "resources"),
     relevance: scaleRatio(tax, rs, "relevance"),
-    pull: pullOf(study, rs, fe),
+    pull: pullOf(study, rs, named.length ? named.map((d) => d.event) : [fe]),
     entryTechnique: dSteps.find((s) => s.entry)?.technique,
   }, cal.frequency);
   const rate = R(freq.total / RATE_SPREAD, freq.total, freq.total * RATE_SPREAD);
@@ -497,10 +603,19 @@ export function deriveInputs(study: Study, tax: Taxonomy, op: EntityRecord, with
   // analyst already modelled; the `difficulty` rating only carries on where there is no
   // chain to derive from. The measures are the OTHER side of the comparison - they sit
   // on the individual steps, where the attacker meets them one at a time.
-  const demand = cov.steps.length ? demandOf(dSteps, cal.demand) : undefined;
+  // Where the chain leads to several damages, each is reached by its own part of it and
+  // asks what that part asks; the scenario's bar is that of the least demanding one.
+  const preds = several ? predsIn(tax, steps) : undefined;
+  const ways = several ? named.map((d) => wayTo(preds!, d.steps)) : [];
+  const bars = ways.map((w) => demandOf(dSteps.filter((_, i) => w.has(steps[i].id)), cal.demand));
+  const demand = bars.length ? bars.reduce((a, b) => (b.total < a.total ? b : a)) : cov.steps.length ? demandOf(dSteps, cal.demand) : undefined;
+  const branchBar = several ? new Map(steps.map((s) => {
+    const on = bars.filter((_, i) => ways[i].has(s.id)).map((b) => b.total);
+    return [s.id, on.length ? Math.min(...on) : demand!.total] as const;
+  })) : undefined;
   const ctlBase = demand ? demand.total : sampleNum(cal.demand.difficultyFallback, diffR);
   const control = around(ctlBase, cal.demand.spread);
-  const chain = withControls ? chainOf(tax, cov, ctlBase, cal) : undefined;
+  const chain = withControls ? chainOf(tax, cov, ctlBase, cal, branchBar) : undefined;
   const gated = chain?.filter((s) => s.gate).length ?? 0;
   const watched = chain?.filter((s) => s.interrupt > 0).length ?? 0;
   // Detection sitting ON the objective cannot prevent anything - it shortens the event.
@@ -512,38 +627,54 @@ export function deriveInputs(study: Study, tax: Taxonomy, op: EntityRecord, with
   // but they remain distinct in strength and in what they say: avoidance removes the
   // exposure, deterrence discourages the actor who still has it in reach.
   const fewer = (1 - cal.effect.avoidance * avoid) * (1 - cal.effect.deterrence * deter);
+  const recovered = 1 - cal.effect.recoverableShare * corr, contained = 1 - cal.effect.containment * corr;
+  const damages = several ? damageSet(named.map((d, i) => {
+    const r = scaleRatio(tax, d.event, "severity");
+    // Detection at a damage's own step shortens that damage and no other.
+    const late = stepCoverage(d.steps.map((id) => (withControls ? cov.steps.find((c) => c.step.id === id)?.detection ?? 0 : 0)));
+    return {
+      id: d.event.id, above: Math.max(0, bars[i].total - ctlBase),
+      steps: chain ? d.steps.map((id) => chain.findIndex((c) => c.id === id)).filter((k) => k >= 0) : [],
+      direct: cut(sampleRange(cal.magnitude.loss, r), recovered * (1 - cal.effect.lateDetection * late)),
+      follow: cut(sampleRange(cal.magnitude.cascadeLikelihood, r), contained),
+      followLoss: sampleRange(cal.magnitude.cascadeLoss, r),
+    };
+  })) : undefined;
   const inputs: QuantInputs = {
     attemptRate: cut(rate, fewer),
     adversaryStrength: sampleRange(cal.adversary.capability, capR),
     controlStrength: control,
-    directImpact: cut(sampleRange(cal.magnitude.loss, sevR), (1 - cal.effect.recoverableShare * corr) * (1 - cal.effect.lateDetection * termDet)),
-    cascadingLikelihood: cut(sampleRange(cal.magnitude.cascadeLikelihood, sevR), 1 - cal.effect.containment * corr),
+    directImpact: damages ? damages.derived.directImpact : cut(sampleRange(cal.magnitude.loss, sevR), (1 - cal.effect.recoverableShare * corr) * (1 - cal.effect.lateDetection * termDet)),
+    cascadingLikelihood: cut(sampleRange(cal.magnitude.cascadeLikelihood, sevR), contained),
     cascadingImpact: sampleRange(cal.magnitude.cascadeLoss, sevR),
     respondDays: { ...respond },
   };
   const rsName = rs ? String(rs.values.name ?? "risk source") : "risk source";
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  const actorLabel = String(rs?.values.category ?? "") || "unclassified actor";
-  const pullWord = freq.pull >= cal.frequency.targetPull.declared ? "declared target"
-    : freq.pull <= cal.frequency.targetPull.noMatch ? "no declared interest" : "no objectives modelled";
+  const actorLabel = settingLabel(String(rs?.values.category ?? "")) || tr("ui.estimate.unknown", "unclassified actor");
+  const pullWord = freq.pull >= cal.frequency.targetPull.declared ? tr("ui.estimate.target", "declared target")
+    : freq.pull <= cal.frequency.targetPull.noMatch ? tr("ui.estimate.unmatched", "no declared interest") : tr("ui.estimate.unset", "no objectives modelled");
   const prov: Record<keyof QuantInputs, Prov> = {
     attemptRate: { icon: avoid > 0 || deter > 0 ? "🛡" : "◆",
-      source: avoid > 0 || deter > 0 ? `${actorLabel} - fewer attempts` : actorLabel,
+      source: avoid > 0 || deter > 0 ? `${actorLabel}${tr("ui.estimate.less", " - fewer attempts")}` : actorLabel,
       label: (avoid > 0 || deter > 0
-        ? `${pullWord} · attempts cut ${pct(1 - fewer)}`
-        : `${pullWord} · base ${freq.base.toPrecision(2)}/yr`) + (freq.own ? " · own record" : "") },
+        ? `${pullWord} · ${tr("ui.estimate.fewer", "attempts cut")} ${pct(1 - fewer)}`
+        : `${pullWord} · base ${freq.base.toPrecision(2)}/yr`) + (freq.own ? tr("ui.estimate.own", " · own record") : "") },
     adversaryStrength: { icon: "⚔", source: rsName, label: scaleFieldLabel(tax, rs, "capability") },
-    controlStrength: { icon: "🛡", source: demand ? "chain demand + measures" : "scenario difficulty",
+    controlStrength: { icon: "🛡", source: demand ? tr("ui.estimate.effort", "chain demand + measures") : tr("ui.estimate.difficulty", "scenario difficulty"),
       label: demand
-        ? `${demand.tactics} tactics · ${gated}/${chain?.length ?? cov.steps.length} gated${watched ? `, ${watched} watched` : ""}`
+        ? `${demand.tactics} ${tr("ui.estimate.tactics", "tactics")} · ${gated}/${chain?.length ?? cov.steps.length} ${tr("ui.estimate.blocked", "gated")}${watched ? `, ${watched} ${tr("ui.estimate.watched", "watched")}` : ""}`
         : scaleFieldLabel(tax, op, "difficulty") },
-    directImpact: corr > 0 || termDet > 0
-      ? { icon: "🛡", source: "recovery & containment", label: `severity ${scaleFieldLabel(tax, fe, "severity")} · loss cut ${pct(1 - (1 - cal.effect.recoverableShare * corr) * (1 - cal.effect.lateDetection * termDet))}` }
-      : { icon: "✎", source: `severity ${scaleFieldLabel(tax, fe, "severity")}`, label: "estimate", estimated: true },
+    directImpact: damages
+      ? { icon: corr > 0 ? "🛡" : "✎", source: tn("quant.damages", damages.items.length, "{0} damage", "{0} damages"),
+        label: named.map((d) => `${String(d.event.values.name ?? "")} (${scaleFieldLabel(tax, d.event, "severity")})`).join(" + "), estimated: !(corr > 0) }
+      : corr > 0 || termDet > 0
+      ? { icon: "🛡", source: tr("ui.estimate.recovery", "recovery & containment"), label: `${tr("ui.estimate.severity", "severity")} ${scaleFieldLabel(tax, fe, "severity")} · ${tr("ui.estimate.lower", "loss cut")} ${pct(1 - (1 - cal.effect.recoverableShare * corr) * (1 - cal.effect.lateDetection * termDet))}` }
+      : { icon: "✎", source: `${tr("ui.estimate.severity", "severity")} ${scaleFieldLabel(tax, fe, "severity")}`, label: "estimate", estimated: true },
     cascadingLikelihood: corr > 0
-      ? { icon: "🛡", source: "containment", label: `follow-on cut ${pct(cal.effect.containment * corr)}` }
-      : { icon: "✎", source: "follow-on", label: "estimate", estimated: true },
-    cascadingImpact: { icon: "✎", source: "follow-on", label: "estimate", estimated: true },
+      ? { icon: "🛡", source: tr("ui.estimate.contain", "containment"), label: `${tr("ui.estimate.secondary-cut", "follow-on cut")} ${pct(cal.effect.containment * corr)}` }
+      : { icon: "✎", source: tr("ui.estimate.secondary", "follow-on"), label: "estimate", estimated: true },
+    cascadingImpact: { icon: "✎", source: tr("ui.estimate.secondary", "follow-on"), label: "estimate", estimated: true },
     respondDays: { icon: "⏱", source: study.readiness ? "response readiness" : "response readiness - not set",
       label: study.readiness ? readinessName : `read as "${READINESS_DEFAULT}"`, estimated: !study.readiness },
   };
@@ -571,6 +702,6 @@ export function deriveInputs(study: Study, tax: Taxonomy, op: EntityRecord, with
     put("cascadingLikelihood", { cls: "Corrective", strength: corr, factor: 1 - cal.effect.containment * corr,
       what: "containment keeps the follow-on damage from spreading" });
   }
-  return { inputs, chain, prov, coverage: cov, refs: { op, strategic: strat, riskSource: rs, fearedEvent: fe },
+  return { inputs, chain, prov, coverage: cov, refs: { op, strategic: strat, riskSource: rs, fearedEvent: fe, ...(damages ? { damages: named.map((d) => d.event) } : {}) }, damages,
     scenario: String(op.values.name ?? "scenario"), riskSource: rsName, frequency: freq, demand, channels };
 }

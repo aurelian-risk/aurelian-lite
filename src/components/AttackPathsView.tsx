@@ -10,15 +10,17 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Sentence } from "./Sentence";
 import { t as tr, tn } from "../domain/i18n";
 import type { EntityRecord, Study, Taxonomy } from "../domain/types";
-import { getType, recordTitle } from "../domain/taxonomy";
+import { getType, isSetBack, recordTitle, typeLabel } from "../domain/taxonomy";
+import { damagesAhead, scenarioDamages } from "../domain/quantModel";
+import { MergePaths } from "./MergePaths";
 import { foldScope, getFolds, setFolds } from "../domain/viewstate";
 import { EntityModal } from "./EntityModal";
 
 const CHAIN_COLORS = ["var(--color-workshop-4)", "var(--chainB, #7d5bd0)", "var(--color-workshop-2)", "var(--color-workshop-1)", "var(--color-workshop-5)"];
 const NW = 190, NH = 104, HGAP = 72, VGAP = 38, PAD = 28;
 
-interface Node { id: string; kind: "step" | "asset" | "biz"; chains: Set<string>; label: string; tactic?: string; tech?: string; mit?: boolean; rec?: EntityRecord; x: number; y: number; }
-interface Edge { from: string; to: string; kind: "intra" | "cross" | "asset"; }
+interface Node { id: string; kind: "step" | "asset" | "biz" | "damage"; ahead?: EntityRecord[]; chains: Set<string>; label: string; tactic?: string; tech?: string; mit?: boolean; rec?: EntityRecord; x: number; y: number; }
+interface Edge { from: string; to: string; kind: "intra" | "cross" | "asset" | "damage"; }
 
 export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: Study; color: string }) {
   const [shown, setShown] = useState<Set<string>>(new Set()); // scenarios start OFF; toggled on one by one
@@ -60,7 +62,8 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
     const opType = parentF?.refType ? getType(tax, parentF.refType) : undefined;
     if (!stepType || !parentF || !orderF || !opType) return null;
 
-    const steps = study.entities.filter((e) => e.type === stepType.key);
+    // Out of scope is out of the picture, as it is out of every figure.
+    const steps = study.entities.filter((e) => e.type === stepType.key && !isSetBack(tax, e));
     if (!steps.length) return null;
     const ids = new Set(steps.map((s) => s.id));
     const chainOf = (s: EntityRecord) => String(s.values[parentF.key] ?? "");
@@ -120,6 +123,20 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
         edges.push({ from: target.id, to: biz.id, kind: "asset" });
       }
     }
+    // The damages, where a chain names its own. A chain that names none ends in its assets,
+    // as it always did.
+    for (const o of ops) {
+      const own = steps.filter((s) => chainOf(s) === o.id);
+      if (!own.some((s) => Array.isArray(s.values.leads_to) && s.values.leads_to.length)) continue;
+      const damages = scenarioDamages(study, tax, o, own);
+      for (const d of damages) {
+        const t = getType(tax, d.event.type)!, n = nodes.get(d.event.id);
+        if (n) n.chains.add(o.id);
+        else nodes.set(d.event.id, { id: d.event.id, kind: "damage", chains: new Set([o.id]), label: recordTitle(t, d.event), tactic: typeLabel(t), rec: d.event, x: 0, y: 0 });
+        for (const s of d.steps) edges.push({ from: s, to: d.event.id, kind: "damage" });
+      }
+      for (const [id, ahead] of damagesAhead(tax, own, damages)) if (ahead.length > 1) nodes.get(id)!.ahead = ahead;
+    }
     return { nodes, edges, ops, chainColor, chainName, stepType };
   }, [tax, study]);
 
@@ -152,8 +169,15 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
   for (let i = 0; i < stepCols.length; i++) stepCols[i] ||= [];
   const suppNodes = vis.filter((n) => n.kind === "asset");
   const bizNodes = vis.filter((n) => n.kind === "biz");
-  const zoneCol = stepCols.length;                 // first target-zone column index
+  // The damages come right after the steps: they are what the path is about, and behind
+  // the assets they would lie outside the window on most screens.
+  // In the order of the steps that bring them about, so the lines do not cross for nothing.
+  const rowOf = new Map(stepCols.flatMap((c) => c.map((n, i) => [n.id, (i + 1) / (c.length + 1)] as const)));
+  const height = (n: Node) => { const from = visEdges.filter((e) => e.to === n.id).map((e) => rowOf.get(e.from) ?? 0.5); return from.reduce((a, b) => a + b, 0) / (from.length || 1); };
+  const damageNodes = vis.filter((n) => n.kind === "damage").sort((a, b) => height(a) - height(b));
   const cols: Node[][] = [...stepCols];
+  if (damageNodes.length) cols.push(damageNodes);
+  const zoneCol = cols.length;                     // first target-zone column index
   if (suppNodes.length) cols.push(suppNodes);
   if (bizNodes.length) cols.push(bizNodes);
   const hasZone = suppNodes.length + bizNodes.length > 0;
@@ -171,7 +195,7 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
   // still feeds something downstream (has an outgoing edge). A leaf target (e.g. a
   // business asset every path simply ends at) is the objective, not a choke point.
   const hasOut = new Set(visEdges.map((e) => e.from));
-  const choke = (n: Node) => n.kind !== "step" && [...n.chains].filter(visibleChain).length >= 2 && hasOut.has(n.id);
+  const choke = (n: Node) => (n.kind === "asset" || n.kind === "biz") && [...n.chains].filter(visibleChain).length >= 2 && hasOut.has(n.id);
   const chokeCount = vis.filter(choke).length;
 
   // By hand, not onWheel: React's wheel listeners are passive, and a passive listener
@@ -179,6 +203,7 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
   useEffect(() => {
     const sc = scrollRef.current; if (!sc) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
       const z0 = zoomRef.current;
       const z1 = Math.min(2, Math.max(0.4, z0 * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
       if (z1 === z0) return;
@@ -209,6 +234,7 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
       {!collapsed && (
       <div className="panel-body ap-body">
 
+      <MergePaths tax={tax} study={study} />
       <div className="ap-toolbar">
         <span className="ap-tb-label">{tr('ui.attackpaths.chains', 'Chains')}</span>
         {ops.map((o) => (
@@ -240,7 +266,7 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
             e.currentTarget.scrollLeft = p.left - (e.clientX - p.x);
             e.currentTarget.scrollTop = p.top - (e.clientY - p.y);
           }}
-          onPointerUp={(e) => { if (!panRef.current) return; panRef.current = null; e.currentTarget.classList.remove("panning"); }}>
+          onLostPointerCapture={(e) => { if (!panRef.current) return; panRef.current = null; e.currentTarget.classList.remove("panning"); }}>
           <div className="ap-graph" style={{ width: W, height: H, zoom }}>
             <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="ap-edges">
               <defs>
@@ -262,23 +288,25 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
                 // dashed accent; asset links = quiet grey dotted connectors into the zone.
                 const chainCol = chainColor.get([...(nodes.get(e.from)?.chains ?? new Set<string>())][0] ?? "") ?? "var(--fg-subtle)";
                 const st = e.kind === "asset" ? { stroke: "var(--fg-subtle)", w: 1.4, dash: "1.5 4", m: "url(#ap-asset)", op: 0.5 }
+                  : e.kind === "damage" ? { stroke: "var(--color-state-error)", w: 1.8, dash: "", m: "url(#ap-kc)", op: 0.75 }
                   : e.kind === "cross" ? { stroke: "var(--chainB, #7d5bd0)", w: 1.8, dash: "6 4", m: "url(#ap-cross)", op: 0.9 }
                   : { stroke: chainCol, w: 2.4, dash: "", m: "url(#ap-kc)", op: 0.95 };
                 return <path key={i} d={d} fill="none" stroke={st.stroke} strokeWidth={st.w} strokeDasharray={st.dash} markerEnd={st.m} opacity={st.op} />;
               })}
             </svg>
             {vis.map((n) => {
-              const col = n.kind === "biz" ? "var(--color-workshop-1)" : n.kind === "asset" ? "var(--amber-bright, #dd9a33)" : chainColor.get([...n.chains][0]!);
+              const col = n.kind === "damage" ? "var(--color-state-error)" : n.kind === "biz" ? "var(--color-workshop-1)" : n.kind === "asset" ? "var(--amber-bright, #dd9a33)" : chainColor.get([...n.chains][0]!);
               const cls = "ap-node " + n.kind + (choke(n) ? " choke" : "");
               return (
-                <div key={n.id} className={cls} title={n.kind === "step" ? "Open step" : "Open asset"}
+                <div key={n.id} className={cls} title={n.kind === "step" ? "Open step" : n.kind === "damage" ? tr("ui.attackpaths.open-damage", "Open feared event") : "Open asset"}
                   style={{ left: n.x, top: n.y, width: NW, ["--nc" as string]: col }}
                   onClick={() => n.rec && setOpenRec(n.rec)}>
                   {n.kind === "step" && <span className={"ap-dot " + (n.mit ? "ok" : "gap")} />}
                   {choke(n) && <span className="ap-choke-badge">choke</span>}
-                  <div className="ap-tac">{n.kind !== "step" && <svg className="ap-asset-ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6" /><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></svg>}{n.tactic || (n.kind === "step" ? "Step" : "Asset")}</div>
-                  <div className="ap-nm">{n.label}</div>
+                  <div className="ap-tac">{(n.kind === "asset" || n.kind === "biz") && <svg className="ap-asset-ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6" /><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></svg>}{n.tactic || (n.kind === "step" ? "Step" : "Asset")}</div>
+                  <div className="ap-nm" title={n.label}>{n.label}</div>
                   {n.tech && <span className="ap-tt">{n.tech}</span>}
+                  {n.ahead && <span className="ap-ahead" title={n.ahead.map((e) => recordTitle(getType(tax, e.type)!, e)).join("\n")}>{tn("ui.attackpaths.ahead", n.ahead.length, "before {0} damage", "before {0} damages")}</span>}
                 </div>
               );
             })}
@@ -295,6 +323,7 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
         <span className="it"><span className="k kc" /> {tr("ui.attackpaths.kill-chain-link", "kill-chain link")}</span>
         <span className="it"><span className="k dash" /> {tr("ui.attackpaths.cross-chain-link", "cross-chain link")}</span>
         <span className="it"><span className="k dot" /> {tr("ui.attackpaths.reaches-asset", "reaches asset")}</span>
+        {damageNodes.length > 0 && <span className="it"><span className="k dmg" /> {tr("ui.attackpaths.leads-to-damage", "leads to damage")}</span>}
         <span className="it"><span className="sw choke" /> choke point</span>
       </div>
 

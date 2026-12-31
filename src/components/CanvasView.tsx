@@ -72,26 +72,28 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
   // handlers as PASSIVE, where preventDefault does nothing but log a warning - so the view
   // would zoom AND scroll at the same time. Measured in the e2e run before this comment
   // existed: six "Unable to preventDefault inside passive event listener invocation".
+  const zoomAt = (factor: number, x?: number, y?: number) => {
+    const sc = scrollRef.current;
+    if (!sc) return;
+    const z0 = zoomRef.current;
+    const z1 = Math.min(1.6, Math.max(0.35, z0 * factor));
+    if (z1 === z0) return;
+    const cx = x ?? sc.clientWidth / 2, cy = y ?? sc.clientHeight / 2;
+    const applied = lanesRef.current ? appliedZoom(lanesRef.current) : z0;
+    anchorRef.current = { px: (sc.scrollLeft + cx) / applied, py: (sc.scrollTop + cy) / applied, cx, cy };
+    zoomRef.current = z1;
+    setZoom(z1);
+  };
+
   useEffect(() => {
     const sc = scrollRef.current; if (!sc) return;
     const onWheel = (e: WheelEvent) => {
-      const z0 = zoomRef.current;
-      const z1 = Math.min(1.6, Math.max(0.35, z0 * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
-      if (z1 === z0) return;                       // at the stops, let the page scroll
+      // Preserve horizontal trackpad gestures and Shift+wheel for native panning.
+      if (e.shiftKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      if ((zoomRef.current >= 1.6 && e.deltaY < 0) || (zoomRef.current <= .35 && e.deltaY > 0)) return;
       e.preventDefault();
-      // Zoom about the pointer: what was under it stays under it. Without that the view
-      // walks away from whatever the reader was looking at on every notch.
-      // `scrollLeft` belongs to the layout as PAINTED, so it converts to card space with
-      // the applied ratio - not with z0, which two wheel notches inside one frame leave
-      // running ahead of the screen. The step above uses z0: that chain is about intent.
       const r = sc.getBoundingClientRect();
-      const zNow = lanesRef.current ? appliedZoom(lanesRef.current) : z0;
-      const px = (sc.scrollLeft + e.clientX - r.left) / zNow;
-      const py = (sc.scrollTop + e.clientY - r.top) / zNow;
-      zoomRef.current = z1;
-      // Where the scroll has to land, handed to the layout effect above.
-      anchorRef.current = { px, py, cx: e.clientX - r.left, cy: e.clientY - r.top };
-      setZoom(z1);
+      zoomAt(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top);
     };
     sc.addEventListener("wheel", onWheel, { passive: false });
     return () => sc.removeEventListener("wheel", onWheel);
@@ -133,7 +135,7 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
         arr(ss.id, "stakeholder").forEach((sh) => arr(sh, "provides_access_to").forEach((k) => c.add(k)));
         for (const os of of("operational_scenario").filter((o) => o.values.strategic_scenario === ss.id)) {
           c.add(os.id);
-          for (const st of of("kill_chain_step").filter((k) => k.values.operational_scenario === os.id)) { c.add(st.id); for (const sm of of("security_measure")) if ((sm.values.covers as string[] | undefined ?? []).includes(st.id)) c.add(sm.id); }
+          for (const st of of("kill_chain_step").filter((k) => k.values.operational_scenario === os.id)) { c.add(st.id); for (const sm of of("security_measure")) if ((sm.values.covers as string[] | undefined ?? []).includes(st.id)) c.add(sm.id); for (const fe of arr(st.id, "leads_to")) { c.add(fe); arr(fe, "business_asset").forEach((k) => c.add(k)); } }
         }
         chains.push(c);
       }
@@ -226,6 +228,7 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
     if (!availableSet || selected.size === 0) {
       cards.forEach(reset); headers.forEach(resetHeader);
       el.style.minHeight = "";        // the sheet goes back to its own height
+      el.style.removeProperty("--flow-width");
       // ...and the view goes back to the start. The tree took the reader somewhere; with the
       // tree gone, that somewhere is the middle of a sheet they did not choose.
       const sc = el.parentElement;
@@ -266,23 +269,9 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
     // The scroller is OUTSIDE the zoomed element, so its client box is real pixels while
     // the cards are laid out in unzoomed ones. Everything below works in card space.
     const vGap = 44, colW = 200, colGap = 58;
-    // The viewport this flight has to aim at is the one AFTER the dock has opened, not the
-    // one it is measured in. The dock is added in the same commit and rises over 0.32s, so
-    // the scroller here is still at its full height and the tree was aimed 186px too low -
-    // then corrected in one late jump once the dock settled. Its final height is knowable
-    // rather than guessable: the animation ends at max-height 40vh, so the dock will be as
-    // tall as its content or 40vh, whichever is less.
-    const dock = el.closest(".diagram-dock-layout")?.querySelector<HTMLElement>(".detail-dock") ?? null;
-    // How tall the scroller will be once the dock has finished rising. Both the placement
-    // and the correction below ask this, so neither is answering a question whose answer is
-    // still moving - once the dock stands, the prediction IS the live value and a real
-    // window drag behaves exactly as before.
-    const settledH = () => {
-      const live = scroller ? scroller.clientHeight : el.clientHeight;
-      if (!dock) return live;
-      const grow = Math.min(dock.scrollHeight, window.innerHeight * 0.4) - dock.getBoundingClientRect().height;
-      return live - Math.max(0, grow);
-    };
+    // The flow dock takes its final space immediately. The actual remaining
+    // height accounts for a wrapping toolbar and the smaller dock on short screens.
+    const settledH = () => scroller ? scroller.clientHeight : el.clientHeight;
     // Everything from here is what a ZOOM needs again and nothing else. A zoom does not
     // change which cards fly or where their lanes are; it changes where the browser has put
     // them, because `zoom` is a layout scale and the text inside the cards rebreaks. Running
@@ -470,6 +459,9 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
     {
       const low = flown.reduce((m, g) => Math.max(m, g.dy + M.get(g.c)!.t + M.get(g.c)!.h), 0);
       el.style.minHeight = low > 0 ? `${Math.ceil(low + 24)}px` : "";
+      // Reserve the final horizontal span before the animation starts. Otherwise
+      // the browser clamps the first scroll to the old, narrower set of columns.
+      el.style.setProperty("--flow-width", `${Math.ceil(startX + totalW + 12)}px`);
     }
     // The transition comes back once the corrected transforms are in place. Restoring it in
     // the same frame would let the browser animate them after all.
@@ -505,7 +497,11 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
         else if (right > scroller.clientWidth - 8) scroller.scrollLeft += right - (scroller.clientWidth - 8);
         return;
       }
-      const wantX = Math.max(0, scroller.scrollLeft + (r.left - sr.left) - (scroller.clientWidth - r.width) / 2);
+      // During the flight the live rect still points at the previous column.
+      // Centre on the final card position in lane coordinates instead.
+      const m = cur.M.get(g.c)!;
+      const targetX = (m.l + g.dx + m.w / 2) * appliedZoom(el);
+      const wantX = Math.max(0, targetX - scroller.clientWidth / 2);
       let wantY = scroller.scrollTop + (r.top - sr.top) - (scroller.clientHeight - r.height) / 2;
       // NO ROW ENDS UP BEHIND THE HEADINGS. They are stuck to the top edge, so scrolling down
       // slides whatever is above the fold underneath them - and the tree's first row is what
@@ -565,10 +561,10 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
 
   // Escape clears the current selection (same as the Clear button).
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === "Escape") { setSelected((prev) => (prev.size ? new Set() : prev)); setFocused(null); } };
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape" && !modal && !e.defaultPrevented) { setSelected((prev) => (prev.size ? new Set() : prev)); setFocused(null); } };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, []);
+  }, [modal]);
 
   // Mount warm-up so the first flight doesn't stutter (parent port).
   useLayoutEffect(() => {
@@ -604,12 +600,13 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
       <div className="flow-main">
       <div className="flow-toolbar">
         <span className="hint">{tr('ui.canvas.click-a-node-to', 'Click a node to trace its chains — pick several to narrow many paths to one.')}</span>
-        <span style={{ flex: 1 }} />
-        {zoom !== 1 && (
+        <div className="flow-actions">
+          <button className="btn sm" aria-label={tr("ui.canvas.out", "Zoom out")} disabled={zoom <= 0.35} onClick={() => zoomAt(1 / 1.1)}>−</button>
           <button className="btn ghost sm" onClick={() => { zoomRef.current = 1; setZoom(1); }}
             title={tr('ui.canvas.back-to-the-wheel', 'Back to 100% — the wheel zooms, dragging the background pans')}>{Math.round(zoom * 100)}%</button>
-        )}
-        {selected.size > 0 && <button className="btn sm" onClick={() => { setSelected(new Set()); setFocused(null); }}>Clear ({selected.size})</button>}
+          <button className="btn sm" aria-label={tr("ui.canvas.in", "Zoom in")} disabled={zoom >= 1.6} onClick={() => zoomAt(1.1)}>+</button>
+          {selected.size > 0 && <button className="btn sm" onClick={() => { setSelected(new Set()); setFocused(null); }}>{tr("ui.canvas.clear", "Clear")} ({selected.size})</button>}
+        </div>
       </div>
       {/* Where the reader is, captured before the click and not during it: pressing a
           node focuses it, and the browser scrolls a focused element into view - so a
@@ -630,7 +627,7 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
           sc.scrollLeft = p.left - (e.clientX - p.x);
           sc.scrollTop = p.top - (e.clientY - p.y);
         }}
-        onPointerUp={(e) => {
+        onLostPointerCapture={(e) => {
           if (!panRef.current) return;
           panRef.current = null;
           e.currentTarget.classList.remove("panning");
@@ -655,12 +652,9 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
               <div className="flow-lane" key={type.key}>
                 <div className="lane-header" data-lane={type.key} style={{ borderColor: color }}>
                   <span className="lane-dot" style={{ background: color }} />
-                  {/* The lane header is the only thing saying which lane this is, and it
-                      clips: "Operational Scenarios" loses its last word at 1280. The full
-                      name is on the label itself, since there is nothing else to read. */}
                   <span className="lane-label" title={typeLabelPlural(type)}>{typeLabelPlural(type)}</span>
-                  <span className="lane-count" style={{ color, borderColor: `color-mix(in oklch, ${color} 45%, transparent)` }}>{items.length}</span>
-                  <button className="lane-add" title={`New ${typeLabel(type)}`} onClick={() => setModal({ typeKey: type.key, record: null })}><Icon.plus /></button>
+                  <span className="lane-count" style={{ borderColor: `color-mix(in oklch, ${color} 45%, transparent)` }}>{items.length}</span>
+                  <button className="lane-add" title={tr("ui.canvas.new", "New {0}").replace("{0}", typeLabel(type))} onClick={() => setModal({ typeKey: type.key, record: null })}><Icon.plus /></button>
                 </div>
                 <div className="lane-body">
                   {items.map((e) => {
@@ -672,16 +666,19 @@ export function CanvasView({ tax, study }: { tax: Taxonomy; study: Study }) {
                       + (orphan && st === "normal" ? " ef-orphan" : "")
                       + (!orphan && st === "normal" && selected.size > 0 ? " ef-dimmed" : "");
                     const bg = active
-                      ? `linear-gradient(color-mix(in oklch, ${color} ${st === "selected" ? 22 : 14}%, transparent), color-mix(in oklch, ${color} ${st === "selected" ? 22 : 14}%, transparent)), var(--bg-raised)`
+                      ? `linear-gradient(color-mix(in oklch, ${color} ${st === "selected" ? 22 : 14}%, transparent), color-mix(in oklch, ${color} ${st === "selected" ? 22 : 14}%, transparent)), var(--bg-panel)`
                       : `color-mix(in oklch, ${color} 8%, transparent)`;
                     return (
-                      <button key={e.id} data-nk={e.id} className={cls}
+                      <button key={e.id} data-nk={e.id} className={cls} aria-pressed={st === "selected"}
                         style={{ borderColor: active ? "transparent" : `color-mix(in oklch, ${color} 26%, transparent)`, background: bg }}
                         // Focus the card without the browser scrolling it into view - that
                         // scroll is what yanked the swimlane horizontally back to the left.
-                        onMouseDown={(ev) => { ev.preventDefault(); ev.currentTarget.focus({ preventScroll: true }); }}
+                        onMouseDown={ev => {
+                          ev.currentTarget.focus({ preventScroll: true });
+                          if (!(ev.target as Element).closest(".node-name")) ev.preventDefault();
+                        }}
                         onClick={() => clickNode(e.id)}>
-                        <span className="node-badge" style={{ background: color }}>{badge}</span>
+                        <span className="node-badge" style={{ background: `color-mix(in oklch, ${color} 16%, var(--bg-sheet))` }}>{badge}</span>
                         <span className="node-name">{recordTitle(type, e)}</span>
                       </button>
                     );

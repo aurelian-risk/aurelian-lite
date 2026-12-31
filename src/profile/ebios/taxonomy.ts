@@ -34,7 +34,7 @@ const SCOPE_REASON: FieldDef = {
  *  8 the ATT&CK v19 tactics; 9 the strategic scenario's target objective, the stakeholder's
  *  four EBIOS RM ratings, the business asset's security need and the reason a record is out
  *  of scope. Every field added is optional: a study written before it loads unchanged. */
-export const TAXONOMY_SCHEMA_VERSION = 9;
+export const TAXONOMY_SCHEMA_VERSION = 10;
 
 export const DEFAULT_TAXONOMY: Taxonomy = {
   schemaVersion: TAXONOMY_SCHEMA_VERSION,
@@ -200,6 +200,8 @@ export const DEFAULT_TAXONOMY: Taxonomy = {
         { key: "tactic", label: "Tactic", type: "enum", options: TACTICS },
         { key: "technique", label: "Technique / TTP", type: "text", suggest: "mitre_technique", help: "e.g. T1566 Phishing" },
         { key: "targets_asset", label: "Targets asset", type: "ref", refType: "supporting_asset", relation: "targets" },
+        { key: "leads_to", label: "Leads to", type: "multiref", refType: "feared_event", relation: "leads to", column: false,
+          help: "The feared events that occur once this step succeeds. Set it where one attack does more than one kind of damage: the chain forks, or one damage comes before another. Left empty everywhere, the chain ends in the feared event of its strategic scenario." },
         // Carried out of scope with the scenario it belongs to (domain/scope.ts), so it
         // needs a place to record that state of its own.
         { key: "scope", label: "In scope", type: "enum", options: ["out of scope", "in scope"], toggle: true,

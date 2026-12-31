@@ -4,8 +4,8 @@
 // kill-chain coverage) and carry a provenance chip; only the loss magnitudes are
 // haptic distribution inputs. The Monte-Carlo (annual loss / ALE + loss-exceedance
 // curve) recomputes live; an inherent<->residual toggle shows what the controls buy.
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { t as tr } from "../domain/i18n";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getLanguage, t as tr } from "../domain/i18n";
 import { createPortal } from "react-dom";
 import type { EntityRecord, Study, Taxonomy } from "../domain/types";
 import { getType, isSetBack, recordTitle, scaleLabel, scaleMax } from "../domain/taxonomy";
@@ -17,9 +17,10 @@ import { effectClassOf, effectChannel } from "../domain/controls";
 import type { DemandBreakdown } from "../domain/demand";
 import { likelihoodCheck } from "../domain/frequency";
 import { DistInput, fmtVal, type Unit } from "./DistInput";
+import { DamageTable } from "./DamageTable";
 import { FactorTrace } from "./FactorTrace";
 import { EntityModal } from "./EntityModal";
-import { Icon, Overlay } from "./ui";
+import { AnchoredMenu, Icon, Overlay, useDismissOnEscape } from "./ui";
 import { copyText, quantLlmMarkdown } from "../domain/clipboard";
 import { carriers, sensitivityOf, type Sensitivity } from "../domain/sensitivity";
 import { measureWorth, type WorthResult } from "../domain/worth";
@@ -64,6 +65,7 @@ export function QuantificationView({ tax, study, color }: { tax: Taxonomy; study
       : tr("ui.quantification.all-quantified", "Every operational scenario is already quantified.");
   const [open, setOpen] = useState(0);
   const [adding, setAdding] = useState(false);
+  useDismissOnEscape(adding, () => setAdding(false));
   if (!opType || !allOps.length) return null;
 
   return (
@@ -73,23 +75,23 @@ export function QuantificationView({ tax, study, color }: { tax: Taxonomy; study
         <h3>{tr('ui.quantification.quantitative-risk', 'Quantitative risk')}</h3>
         <span className="badge">{ops.length}</span>
         <span className="spacer" />
-        <span className="hint" style={{ marginRight: 8 }}>opt-in per scenario</span>
+        <span className="hint" style={{ marginRight: 8 }}>{tr("ui.quantification.choose", "opt-in per scenario")}</span>
         <div style={{ position: "relative" }}>
           {/* Refused with a reason. This was the one disabled control in the application
               that said nothing, and there are two different reasons it can be off. */}
-          <button className="btn sm" disabled={!available.length} title={whyNoneLeft}
+          <button className="btn sm" disabled={!available.length} aria-expanded={adding} title={whyNoneLeft}
             onClick={() => setAdding((v) => !v)}><Icon.plus /> {tr('ui.quantification.add-scenario', 'Add scenario')}</button>
           {adding && available.length > 0 && (
             <>
               <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={() => setAdding(false)} />
-              <div className="menu-pop" style={{ width: 320 }}>
+              <AnchoredMenu width={320}>
                 <div className="menu-label">{tr('ui.quantification.add-a-scenario-to', 'Add a scenario to quantify')}</div>
                 {available.map((o) => (
                   <button className="menu-item" key={o.id} onClick={() => { toggleQuantScenario(o.id, true); setAdding(false); }}>
                     <Icon.plus /> {String(o.values.name ?? "Scenario")}
                   </button>
                 ))}
-              </div>
+              </AnchoredMenu>
             </>
           )}
         </div>
@@ -98,7 +100,7 @@ export function QuantificationView({ tax, study, color }: { tax: Taxonomy; study
         {ops.length === 0 ? (
           <div className="empty" style={{ padding: "26px 8px" }}>
             <h3>{tr('ui.quantification.no-scenarios-quantified-yet', 'No scenarios quantified yet')}</h3>
-            {tr('ui.quantification.quantification-is-opt-in', 'Quantification is opt-in - it derives a monetary annual-loss figure only for the scenarios you choose. Use')} <b>{tr('ui.quantification.add-scenario', 'Add scenario')}</b> to pick the operational scenarios to quantify.
+            {tr('ui.quantification.quantification-is-opt-in', 'Quantification is opt-in - it derives a monetary annual-loss figure only for the scenarios you choose. Use')} <b>{tr('ui.quantification.add-scenario', 'Add scenario')}</b> {tr("ui.quantification.pick", "to pick the operational scenarios to quantify.")}
           </div>
         ) : ops.map((op, i) => {
           const isOpen = open === i;
@@ -156,13 +158,13 @@ function WorthPanel({ tax, study, ops, color }: { tax: Taxonomy; study: Study; o
     <div className="panel ws-accent qt-worth" style={{ ["--ws-color" as string]: color, marginBottom: 20 }}>
       <button type="button" className="panel-head qt-worth-h" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className={"caret" + (open ? " open" : "")}><Icon.chevron /></span>
-        <h3>What each measure buys</h3>
+        <h3>{tr("ui.quantification.benefit", "What each measure buys")}</h3>
         <span className="spacer" />
-        <span className="hint">loss avoided per year, today and once complete, against what it costs</span>
+        <span className="hint">{tr("ui.quantification.compare", "loss avoided per year, today and once complete, against what it costs")}</span>
       </button>
       {open && (
         <div className="panel-body qt-worth-b">
-          {!res ? <div className="hint" style={{ padding: "8px 0" }}>{busy ? "computing…" : ""}</div> : !res.rows.length ? (
+          {!res ? <div className="hint" style={{ padding: "8px 0" }}>{busy ? (getLanguage() === "de" ? "Berechnung läuft…" : "computing…") : ""}</div> : !res.rows.length ? (
             <div className="hint" style={{ padding: "8px 0" }}>No measure is attached to a quantified scenario yet - put measures on the chain's steps or its assets.</div>
           ) : (
             <>
@@ -225,8 +227,9 @@ function QuantTree({ tax, study, op, color }: { tax: Taxonomy; study: Study; op:
   // Two derivations: with controls (residual) and without (inherent). They differ
   // ONLY in control strength - that is exactly what the controls buy.
   const cal = study.calibration ?? DEFAULT_CALIBRATION;
-  const derivedWith = useMemo(() => deriveInputs(study, tax, op, true, cal), [study, tax, op, cal]);
-  const derivedWithout = useMemo(() => deriveInputs(study, tax, op, false, cal), [study, tax, op, cal]);
+  const language = getLanguage();
+  const derivedWith = useMemo(() => deriveInputs(study, tax, op, true, cal), [study, tax, op, cal, language]);
+  const derivedWithout = useMemo(() => deriveInputs(study, tax, op, false, cal), [study, tax, op, cal, language]);
   const derived = residual ? derivedWith : derivedWithout;  // the one the tree shows
   // Every factor is adjustable: derived defaults + per-factor user overrides.
   // Overrides are study-specific and persisted per op scenario (the derived values
@@ -267,14 +270,14 @@ function QuantTree({ tax, study, op, color }: { tax: Taxonomy; study: Study; op:
   const timer = useRef<number | undefined>(undefined);
   // The chain is part of the model, not of the inputs, so it has to be in the key too -
   // otherwise re-pointing a measure at another step would leave a stale result on screen.
-  const key = JSON.stringify(inputsWith) + "|" + JSON.stringify(inputsWithout) + "|" + JSON.stringify(derivedWith.chain);
+  const key = JSON.stringify(inputsWith) + "|" + JSON.stringify(inputsWithout) + "|" + JSON.stringify(derivedWith.chain) + JSON.stringify(derivedWith.damages) + JSON.stringify(derivedWithout.damages);
   useEffect(() => {
     setComputing(true);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       const t0 = performance.now();
-      setResWith(simulate(inputsWith, ITER, derivedWith.chain, undefined, cal.time));
-      setResWithout(simulate(inputsWithout, ITER, derivedWithout.chain, undefined, cal.time));
+      setResWith(simulate(inputsWith, ITER, derivedWith.chain, undefined, cal.time, derivedWith.damages));
+      setResWithout(simulate(inputsWithout, ITER, derivedWithout.chain, undefined, cal.time, derivedWithout.damages));
       setComputeMs(performance.now() - t0);
       setComputing(false);
     }, 120);
@@ -289,8 +292,11 @@ function QuantTree({ tax, study, op, color }: { tax: Taxonomy; study: Study; op:
   const tef = result?.tef ?? M("attemptRate");
   const vuln = result?.vuln ?? c01(M("adversaryStrength") - M("controlStrength") + 0.5);
   const lef = result?.lef ?? tef * vuln;
-  const primary = M("directImpact");
-  const secondary = M("cascadingLikelihood") * M("cascadingImpact");
+  // Several damages: what an attack costs depends on how many of them it got to do, which
+  // the runs know and the factors do not.
+  const dmg = result?.damages, perAttack = dmg && result.lef > 0 ? 1 / result.lef : 0;
+  const primary = dmg ? dmg.items.reduce((a, x) => a + x.loss, 0) * perAttack : M("directImpact");
+  const secondary = dmg ? dmg.followOn * perAttack : M("cascadingLikelihood") * M("cascadingImpact");
   const nodes = { tef, vuln, lef, primary, secondary, lm: primary + secondary, ale: result?.ale.mean ?? primary + secondary };
 
   // What the controls buy. NOT a higher control strength any more - that is the
@@ -310,14 +316,14 @@ function QuantTree({ tax, study, op, color }: { tax: Taxonomy; study: Study; op:
     <div className="qt">
       <div className="qt-top">
         <div className="qt-risk">
-          <div className="qt-risk-k">Annual loss (ALE) · {residual ? "residual" : "inherent"}</div>
+          <div className="qt-risk-k">{tr("ui.quantification.loss", "Annual loss (ALE)")} · {residual ? "residual" : "inherent"}</div>
           <div className={"qt-risk-v mono" + (computing ? " computing" : "")}>{result ? fmtVal(result.ale.mean, "money") : "…"}</div>
           {result && <div className="qt-risk-sub mono">P50 {fmtVal(result.ale.p50, "money")} · P90 {fmtVal(result.ale.p90, "money")} · P99 {fmtVal(result.ale.p99, "money")}</div>}
           <div className="qt-toggle">
-            <button className={"seg-btn" + (!residual ? " on" : "")} onClick={() => setResidual(false)}>{tr('ui.quantification.inherent-no-controls', 'Inherent (no controls)')}</button>
-            <button className={"seg-btn" + (residual ? " on" : "")} onClick={() => setResidual(true)}>{tr('ui.quantification.residual-with-controls', 'Residual (with controls)')}</button>
+            <button aria-pressed={!residual} className={"seg-btn" + (!residual ? " on" : "")} onClick={() => setResidual(false)}>{tr('ui.quantification.inherent-no-controls', 'Inherent (no controls)')}</button>
+            <button aria-pressed={residual} className={"seg-btn" + (residual ? " on" : "")} onClick={() => setResidual(true)}>{tr('ui.quantification.residual-with-controls', 'Residual (with controls)')}</button>
           </div>
-          {benefit > 0 && <div className="qt-delta">controls cut the mean annual loss by {fmtVal(benefit, "money")} → -{benefitPct}%</div>}
+          {benefit > 0 && <div className="qt-delta">{tr("ui.quantification.saving", "controls cut the mean annual loss by")} {fmtVal(benefit, "money")} → -{benefitPct}%</div>}
           <button className="btn sm qt-llm" onClick={() => {
             void copyText(quantLlmMarkdown(tax, study)).then((okd) => setCopied(okd ? "copied" : "copy failed"));
             setTimeout(() => setCopied(null), 2500);
@@ -334,9 +340,10 @@ function QuantTree({ tax, study, op, color }: { tax: Taxonomy; study: Study; op:
             </div>
           )}
         </div>
+        {resWith && resWithout && <LossDistribution resultWith={resWith} resultWithout={resWithout} active={residual ? "with" : "without"} accent="var(--primary)" />}
       </div>
-      {resWith && resWithout && <LossDistribution resultWith={resWith} resultWithout={resWithout} active={residual ? "with" : "without"} accent={color}
-        derived={derivedWith} tax={tax} cal={cal} benefit={benefit} onTraceControls={() => setTrace("controlStrength")} />}
+      {resWith && <ChainBreak result={resWith} derived={derivedWith} tax={tax} cal={cal} accent={color} benefit={benefit} onTrace={() => setTrace("controlStrength")} />}
+      {result && <DamageTable result={result} tax={tax} study={study} onOpen={setModal} />}
       {resWith && <Tornado inputs={inputsWith} chain={derivedWith.chain} derived={derivedWith} tax={tax} pace={cal.time} />}
 
       <div className="qt-tree">
@@ -360,8 +367,8 @@ function QuantTree({ tax, study, op, color }: { tax: Taxonomy; study: Study; op:
         </div>
       </div>
       <div className="qt-note">
-        {computing ? "simulating…" : <>{(ITER * 2).toLocaleString("en-US")} simulated years{computeMs ? ` in ${computeMs < 1 ? "<1" : Math.round(computeMs)} ms` : ""}</>}
-        {" · "}drag any curve to tune a factor - saved with the study · derived values come from the study inputs
+        {computing ? tr("ui.quantification.running", "simulating…") : <>{(ITER * 2).toLocaleString(language === "de" ? "de-DE" : "en-US")} {tr("ui.quantification.years", "simulated years")}{computeMs ? ` in ${computeMs < 1 ? "<1" : Math.round(computeMs)} ms` : ""}</>}
+        {" · "}{tr("ui.quantification.drag", "drag any curve to tune a factor - saved with the study · derived values come from the study inputs")}
       </div>
       {trace && <FactorTrace fkey={trace} range={inputs[trace]} vals={{
         rate: M("attemptRate"), adv: M("adversaryStrength"), ctl: M("controlStrength"), respond: M("respondDays"),
@@ -670,11 +677,17 @@ function BreakExplain({ what, result, derived, tax, cal, onClose }: {
 // (residual, filled) is pulled left. The mean of each is marked and the gap
 // between them is what the controls buy. Below it, the control chain is spelled
 // out (kill-chain coverage -> control strength -> loss reduction).
-function LossDistribution({ resultWith, resultWithout, active, accent, derived, tax, cal, benefit, onTraceControls }: {
+function LossDistribution({ resultWith, resultWithout, active, accent }: {
   resultWith: QuantResult; resultWithout: QuantResult; active: "with" | "without"; accent: string;
-  derived: Derived; tax: Taxonomy; cal: Calibration; benefit: number; onTraceControls: () => void;
 }) {
-  const W = 520, H = 214, PL = 20, PB = 36, PT = 28, PR = 18;
+  const chart = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(520);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    observer.observe(chart.current!);
+    return () => observer.disconnect();
+  }, []);
+  const W = Math.max(260, width), H = 220, PL = 60, PB = 30, PT = 16, PR = 26;
   const base = H - PB, plotH = H - PT - PB;
   // LOG x-axis (loss is heavy-tailed): a common €-range covering both runs so the
   // long right tail is visible instead of a clamped spike.
@@ -682,53 +695,62 @@ function LossDistribution({ resultWith, resultWithout, active, accent, derived, 
   const hi = Math.max(resultWith.histRange.hi, resultWithout.histRange.hi, lo * 10);
   const Llo = Math.log10(lo), Lspan = Math.log10(hi) - Llo || 1;
   const X = (loss: number) => PL + ((Math.log10(Math.max(loss, lo)) - Llo) / Lspan) * (W - PL - PR);
-  const maxP = Math.max(...resultWith.hist.map((h) => h.p), ...resultWithout.hist.map((h) => h.p), 1e-9);
+  const peak = Math.max(...resultWith.hist.map(h => h.p), ...resultWithout.hist.map(h => h.p));
+  const step = peak > 0.2 ? 0.2 : peak > 0.04 ? 0.04 : peak > 0.004 ? 0.004 : 0.0004;
+  const maxP = Math.max(step, Math.ceil(peak / step) * step);
   const Yp = (p: number) => base - (p / maxP) * plotH;
   const areaOf = (h: QuantResult["hist"]) => `M ${X(h[0].loss).toFixed(1)} ${base} ` + h.map((d) => `L ${X(d.loss).toFixed(1)} ${Yp(d.p).toFixed(1)}`).join(" ") + ` L ${X(h[h.length - 1].loss).toFixed(1)} ${base} Z`;
   const lineOf = (h: QuantResult["hist"]) => h.map((d, i) => `${i ? "L" : "M"} ${X(d.loss).toFixed(1)} ${Yp(d.p).toFixed(1)}`).join(" ");
-  const mWith = resultWith.ale.mean, mWithout = resultWithout.ale.mean;
   const warn = "var(--color-state-warning)";
   const withEmph = active === "with";
-  // €-ticks within the range - the log-axis reference points, thinned to what fits.
-  const ticks = logTicks(lo, hi, 9);
-
+  const de = getLanguage() === "de";
+  const percent = new Intl.NumberFormat(de ? "de" : "en", { style: "percent", maximumSignificantDigits: 3 });
+  const ticks: number[] = [];
+  for (const tick of logTicks(lo, hi, 12)) {
+    if (!ticks.length || X(tick) - X(ticks[ticks.length - 1]) >= 60) ticks.push(tick);
+  }
+  const heading = tr("ui.quantification.simulated-annual-loss-distribution", "Simulated annual-loss distribution");
+  const runs = [
+    { result: resultWith, color: accent, label: tr("ui.estimate.with", "with controls") },
+    { result: resultWithout, color: warn, label: tr("ui.estimate.without", "without controls") },
+  ];
   return (
-    <div className="qt-dist">
-      <div className="qt-dist-head">
-        <span className="qt-shift-lbl">{tr('ui.quantification.simulated-annual-loss-distribution', 'Simulated annual-loss distribution')}</span>
-        <span className="qt-dist-legend">
-          <span className="qt-lg"><i style={{ background: accent }} />with controls</span>
-          <span className="qt-lg"><i className="ghost" style={{ borderColor: warn }} />without</span>
-        </span>
+    <div className="qt-dist" ref={chart}>
+      <strong>{heading}</strong>
+      <div className="loss-key">
+        {runs.map(({ result, color, label }, i) => (
+          <div key={label} data-current={i === (withEmph ? 0 : 1)}>
+            <span><i style={{ borderColor: color }} />{label}</span>
+            <b>{fmtVal(result.ale.mean, "money")}</b> {de ? "im Mittel" : "mean"}
+            <div>{percent.format(result.zeroShare)} {de ? "der Jahre ohne Schaden" : "of years without loss"}</div>
+          </div>
+        ))}
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="qv-dist" role="img" aria-label="simulated annual loss distribution (log scale), with vs without controls">
-        <line x1={PL} y1={base} x2={W - PR} y2={base} stroke="var(--border)" />
-        {/* log-decade gridlines (drawn first, behind the curves) */}
-        {ticks.map((t) => <line key={"g" + t} x1={X(t)} y1={PT} x2={X(t)} y2={base} stroke="var(--border)" strokeOpacity={0.45} />)}
+      <div className="loss-axis">{de ? "Anteil aller simulierten Jahre je Schadensintervall" : "Share of all simulated years per loss interval"}</div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="qv-dist" role="img" aria-label={heading}>
+        {[0, 0.25, 0.5, 0.75, 1].map(f => (
+          <g key={f}>
+            <line x1={PL} y1={Yp(f * maxP)} x2={W - PR} y2={Yp(f * maxP)} stroke="var(--border)" />
+            <text x={PL - 6} y={Yp(f * maxP) + 4} textAnchor="end" className="qv-ax">{percent.format(f * maxP)}</text>
+          </g>
+        ))}
+        {ticks.map(t => <line key={t} x1={X(t)} y1={PT} x2={X(t)} y2={base} stroke="var(--hairline)" />)}
         {/* without-controls (inherent), ghosted */}
         <path d={areaOf(resultWithout.hist)} fill={warn} fillOpacity={withEmph ? 0.06 : 0.14} />
-        <path d={lineOf(resultWithout.hist)} fill="none" stroke={warn} strokeWidth={withEmph ? 1 : 1.8} strokeDasharray="4 3" strokeOpacity={0.85} />
+        <path d={lineOf(resultWithout.hist)} fill="none" stroke={warn} strokeWidth={withEmph ? 1.8 : 2.8} strokeDasharray="4 3" strokeOpacity={0.85} />
         {/* with-controls (residual), filled */}
         <path d={areaOf(resultWith.hist)} fill={accent} fillOpacity={withEmph ? 0.2 : 0.1} />
-        <path d={lineOf(resultWith.hist)} fill="none" stroke={accent} strokeWidth={withEmph ? 2 : 1.2} />
-        {/* arrow from without-mean to with-mean: the shift the controls cause */}
-        {mWithout > mWith && (
-          <g>
-            <line x1={X(mWithout)} y1={PT + 4} x2={X(mWith)} y2={PT + 4} stroke="var(--fg-subtle)" strokeWidth={1} markerEnd="" />
-            <path d={`M ${X(mWith) + 6} ${PT + 1} L ${X(mWith)} ${PT + 4} L ${X(mWith) + 6} ${PT + 7}`} fill="none" stroke="var(--fg-subtle)" strokeWidth={1} />
-            <text x={(X(mWith) + X(mWithout)) / 2} y={PT - 2} textAnchor="middle" className="qv-ax">controls -{fmtVal(benefit, "money")}</text>
+        <path d={lineOf(resultWith.hist)} fill="none" stroke={accent} strokeWidth={withEmph ? 2.8 : 1.8} />
+        {runs.map(({ result, color, label }) => result.ale.mean >= lo && (
+          <g key={label}>
+            <title>{label} · {fmtVal(result.ale.mean, "money")}</title>
+            <line x1={X(result.ale.mean)} x2={X(result.ale.mean)} y1={PT} y2={base} stroke={color} strokeDasharray="2 3" />
+            <circle cx={X(result.ale.mean)} cy={PT} r={4} fill={color} />
           </g>
-        )}
-        {[{ m: mWithout, c: warn, l: "mean (no ctrl)" }, { m: mWith, c: accent, l: "mean" }].map((d, i) => (
-          <Fragment key={i}>
-            <line x1={X(d.m)} y1={PT + 6} x2={X(d.m)} y2={base} stroke={d.c} strokeWidth={1.4} />
-            <circle cx={X(d.m)} cy={PT + 6} r={2.5} fill={d.c} />
-          </Fragment>
         ))}
-        {ticks.map((t) => <text key={"t" + t} x={X(t)} y={H - 14} textAnchor="middle" className="qv-ax">{fmtVal(t, "money")}</text>)}
-        <text x={W - PR} y={H - 2} textAnchor="end" className="qv-ax" fillOpacity={0.75}>annual loss (log €) →</text>
+        {ticks.map(t => <text key={t} x={X(t)} y={H - 8} textAnchor="middle" className="qv-ax">{fmtVal(t, "money")}</text>)}
       </svg>
-      <ChainBreak result={resultWith} derived={derived} tax={tax} cal={cal} accent={accent} benefit={benefit} onTrace={onTraceControls} />
+      <div className="loss-axis">{tr("ui.estimate.axis", "Annual loss (log €) →")}</div>
     </div>
   );
 }
@@ -782,7 +804,7 @@ function ChainBreak({ result, derived, tax, cal, accent, benefit, onTrace }: {
       )}
       <div className="qt-break-h">
         <span className="qt-shift-lbl">{tr('ui.quantification.where-the-attempts-are', 'Where the attempts are stopped')}</span>
-        <span className="qb-scale">out of every 100 attacks on this chain</span>
+        <span className="qb-scale">{tr("ui.estimate.hundred", "out of every 100 attacks on this chain")}</span>
       </div>
       <div className="qt-break-bar" role="img" aria-label="share of attack attempts stopped at each stage of the chain">
         {segs.map((s, i) => (
@@ -793,14 +815,14 @@ function ChainBreak({ result, derived, tax, cal, accent, benefit, onTrace }: {
           style={{ width: `${result.vuln * 100}%`, background: warn }} />
       </div>
       <div className="qb-rows">
-        {named.map((s) => row(s.p, s.id ? `stopped at ${s.label}` : "attacker not capable enough for this attack, before any measure of yours", "", s.id))}
-        {row(result.vuln, "reach the objective - these become loss events", "through", "@through")}
+        {named.map((s) => row(s.p, s.id ? tr("ui.estimate.stopped", "stopped at {0}").replace("{0}", s.label) : tr("ui.estimate.baseline", "attacker not capable enough for this attack, before any measure of yours"), "", s.id))}
+        {row(result.vuln, tr("ui.estimate.succeeded", "reach the objective - these become loss events"), "through", "@through")}
       </div>
       <div className="qb-foot">
-        {result.detected > 0.002 && <span>Of those, {Math.round(result.detected * 100)} were caught in time - seen at a watched step, with the alert and the response ahead of the objective{result.raceMargin != null && result.raceMargin > 0 ? `, typically with ${fmtVal(result.raceMargin, "days")} to spare` : ""}.</span>}
-        {result.seenLate > 0.002 && <span className="qb-late"> {Math.round(result.seenLate * 100)} were seen and still reached the objective: the alert came, the objective came first{result.raceMargin != null && result.raceMargin < 0 ? ` - typically ${fmtVal(-result.raceMargin, "days")} too late` : ""}.</span>}
+        {result.detected > 0.002 && <span> {tr("ui.estimate.early", "Of those, {0} were caught in time - seen at a watched step, with the alert and the response ahead of the objective").replace("{0}", String(Math.round(result.detected * 100)))}{result.raceMargin != null && result.raceMargin > 0 ? tr("ui.estimate.early-margin", ", typically with {0} to spare").replace("{0}", fmtVal(result.raceMargin, "days")) : ""}.</span>}
+        {result.seenLate > 0.002 && <span className="qb-late"> {tr("ui.estimate.late", "{0} were seen and still reached the objective: the alert came, the objective came first").replace("{0}", String(Math.round(result.seenLate * 100)))}{result.raceMargin != null && result.raceMargin < 0 ? tr("ui.estimate.late-margin", " - typically {0} too late").replace("{0}", fmtVal(-result.raceMargin, "days")) : ""}.</span>}
         <button type="button" className="qt-break-trace" onClick={onTrace}>
-          controls cut the mean loss by {fmtVal(benefit, "money")} · trace →
+          {tr("ui.estimate.cut", "controls cut the mean loss by")} {fmtVal(benefit, "money")} · {tr("ui.estimate.trace", "trace →")}
         </button>
       </div>
     </div>
@@ -815,43 +837,49 @@ function ChainBreak({ result, derived, tax, cal, accent, benefit, onTrace }: {
 // judgements, and the answer to "four defensible ratings multiplied into what?".
 // Computed on demand, not with the headline: it is thirty simulations, and most readers
 // of the tree never ask the question.
-const FACTOR_TITLE: Record<keyof QuantInputs, string> = {
-  attemptRate: "Attempts per year", adversaryStrength: "Attacker capability", controlStrength: "What an attempt has to beat",
-  directImpact: "Direct impact", cascadingLikelihood: "Cascading likelihood", cascadingImpact: "Cascading impact",
-  respondDays: "Time to act on an alert",
-};
+const factorTitles = (): Record<keyof QuantInputs, string> => ({
+  attemptRate: tr("ui.quantification.attempts-per-year", "Attempts per year"),
+  adversaryStrength: tr("ui.quantification.attacker-capability", "Attacker capability"),
+  controlStrength: tr("ui.quantification.what-an-attempt-has", "What an attempt has to beat"),
+  directImpact: tr("ui.quantification.direct-impact", "Direct impact"),
+  cascadingLikelihood: tr("ui.quantification.cascading-likelihood", "Cascading likelihood"),
+  cascadingImpact: tr("ui.quantification.cascading-impact", "Cascading impact"),
+  respondDays: tr("ui.estimate.response-time", "Time to act on an alert"),
+});
 function Tornado({ inputs, chain, derived, tax, pace }: { inputs: QuantInputs; chain: ChainStep[] | undefined; derived: Derived; tax: Taxonomy; pace: Pace }) {
   const [open, setOpen] = useState(false);
   const [sens, setSens] = useState<Sensitivity | null>(null);
   const [busy, setBusy] = useState(false);
-  const key = JSON.stringify(inputs) + "|" + JSON.stringify(chain);
+  const key = JSON.stringify(inputs) + "|" + JSON.stringify(chain) + "|" + JSON.stringify(derived.damages);
   // A change to any input voids the tornado: it is recomputed when next looked at, not
   // eagerly - the headline result already costs a run on every keystroke.
   useEffect(() => { setSens(null); }, [key]);
   useEffect(() => {
     if (!open || sens) return;
     setBusy(true);
-    const t = window.setTimeout(() => { setSens(sensitivityOf(inputs, chain, undefined, undefined, pace)); setBusy(false); }, 30);
+    const t = window.setTimeout(() => { setSens(sensitivityOf(inputs, chain, undefined, undefined, pace, derived.damages)); setBusy(false); }, 30);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, sens, key]);
 
+  const de = getLanguage() === "de";
+  const titles = factorTitles();
   const titleOf = (k: string): { name: string; unit: Unit } => {
     if (k.startsWith("step:")) {
       const sc = derived.coverage.steps.find((s) => s.step.id === k.slice(5));
-      return { name: `gate at ${sc ? recordTitle(getType(tax, sc.step.type)!, sc.step) : "step"}`, unit: "prob" };
+      return { name: `${de ? "Schutz bei" : "gate at"} ${sc ? recordTitle(getType(tax, sc.step.type)!, sc.step) : "step"}`, unit: "prob" };
     }
-    return { name: FACTOR_TITLE[k as keyof QuantInputs], unit: UNIT[k as keyof QuantInputs] };
+    return { name: titles[k as keyof QuantInputs], unit: UNIT[k as keyof QuantInputs] };
   };
 
   return (
     <div className="qt-torn">
       <button type="button" className="qt-torn-h" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className={"caret" + (open ? " open" : "")}><Icon.chevron /></span>
-        <span className="qt-shift-lbl">What this number hangs on</span>
-        <span className="qb-scale">each factor walked over its own band, the rest held</span>
+        <span className="qt-shift-lbl">{tr("ui.estimate.variation", "What this number hangs on")}</span>
+        <span className="qb-scale">{tr("ui.estimate.one", "each factor walked over its own band, the rest held")}</span>
       </button>
-      {open && !sens && <div className="hint" style={{ padding: "6px 0 10px" }}>{busy ? "computing…" : ""}</div>}
+      {open && !sens && <div className="hint" style={{ padding: "6px 0 10px" }}>{busy ? (de ? "Berechnung läuft…" : "computing…") : ""}</div>}
       {open && sens && (() => {
         const carry = carriers(sens);
         const lo = Math.min(sens.base, ...sens.swings.map((w) => Math.min(w.low, w.high)));
@@ -861,17 +889,20 @@ function Tornado({ inputs, chain, derived, tax, pace }: { inputs: QuantInputs; c
         const named = carry.map((w) => titleOf(w.key).name);
         const next = sens.swings[carry.length];
         const nextShare = next && sens.swings[0].swing > 0 ? Math.round((next.swing / sens.swings[0].swing) * 100) : 0;
-        const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
+        const list = de ? named.join(", ") : named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
         return (
           <>
             <p className="qt-torn-read">
-              {named.length === 0
+              {de ? named.length === 0
+                ? "Bei keinem Faktor übersteigt die Änderung des mittleren Jahresschadens die zufälligen Schwankungen der Simulation."
+                : `Den größten Einfluss auf den mittleren Jahresschaden haben folgende Faktoren — ${list}.`
+              : named.length === 0
                 ? "No factor moves the mean by more than the simulation's own noise: the number is spread over its inputs rather than hanging on one."
                 : !next
                   ? `The mean hangs on ${list}; nothing else moves it by more than the simulation's own noise.`
                   : `The mean hangs on ${list}; the next factor, ${titleOf(next.key).name.replace(/^gate at /, "the gate at ")}, moves it ${nextShare}% as far.`}
             </p>
-            <div className="qt-torn-rows" role="img" aria-label="swing of the mean annual loss per factor">
+            <div className="qt-torn-rows" role="img" aria-label={de ? "Spannweite des mittleren Jahresschadens je Faktor" : "swing of the mean annual loss per factor"}>
               {sens.swings.map((w) => {
                 const t = titleOf(w.key);
                 const below = Math.min(w.low, w.high), above = Math.max(w.low, w.high);
@@ -892,7 +923,8 @@ function Tornado({ inputs, chain, derived, tax, pace }: { inputs: QuantInputs; c
               })}
             </div>
             <div className="qb-foot">
-              <span>mean {fmtVal(sens.base, "money")} at the derived values · simulation noise ±{fmtVal(sens.noise, "money")} · {sens.swings.length * 2 + 2} runs of {sens.iterations.toLocaleString()} years</span>
+              {de ? <span>Mittlerer Jahresschaden {fmtVal(sens.base, "money")} · Zufallsschwankung ±{fmtVal(sens.noise, "money")} · {sens.swings.length * 2 + 2} Durchläufe mit je {sens.iterations.toLocaleString("de-DE")} Jahren</span>
+                : <span>mean {fmtVal(sens.base, "money")} at the derived values · simulation noise ±{fmtVal(sens.noise, "money")} · {sens.swings.length * 2 + 2} runs of {sens.iterations.toLocaleString()} years</span>}
             </div>
           </>
         );

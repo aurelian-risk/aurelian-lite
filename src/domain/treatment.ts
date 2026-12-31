@@ -28,9 +28,9 @@
 // implements the strategic scenario).
 import type { EntityRecord, Study, Taxonomy } from "./types";
 import { scaleMax } from "./taxonomy";
-import { deriveInputs, meanOf } from "./quantModel";
+import { deriveInputs, meanOf, type Derived } from "./quantModel";
 import { DEFAULT_CALIBRATION, type Calibration } from "./calibration";
-import { simulate, type QuantInputs } from "./montecarlo";
+import { simulate, type QuantInputs, type QuantResult } from "./montecarlo";
 
 /** Iterations for the matrix. Far fewer than the quantification view needs: the matrix
  *  only has to place a chip on a small grid, not draw a loss curve, and it recomputes for
@@ -48,6 +48,11 @@ const rel = (inherent: number, residual: number) =>
   (inherent > 0 ? Math.max(0, Math.min(1, 1 - residual / inherent)) : 0);
 const magnitudeOf = (i: QuantInputs) => meanOf(i.directImpact) + meanOf(i.cascadingLikelihood) * meanOf(i.cascadingImpact);
 
+/** Mean loss of one successful attack: how often each damage came with it, times what it
+ *  costs - the derived means, so a few thousand runs are enough. */
+const perAttack = (d: Derived, r: QuantResult) => d.damages!.items.reduce((a, x) => a + (r.damages!.items.find((i) => i.id === x.id)?.share ?? 0) * meanOf(x.direct), 0)
+  + meanOf(d.inputs.cascadingLikelihood) * meanOf(d.inputs.cascadingImpact);
+
 /** What the measures on this risk's kill chain(s) actually achieve, per axis. Averaged
  *  over the operational scenarios that implement this strategic scenario. */
 export function treatmentEffect(study: Study, tax: Taxonomy, scenario: EntityRecord, cal: Calibration = DEFAULT_CALIBRATION): TreatmentEffect {
@@ -61,8 +66,11 @@ export function treatmentEffect(study: Study, tax: Taxonomy, scenario: EntityRec
   let freq = 0, mag = 0;
   for (const op of ops) {
     const on = deriveInputs(study, tax, op, true, cal), off = deriveInputs(study, tax, op, false, cal);
-    freq += rel(simulate(off.inputs, MATRIX_ITER, off.chain, undefined, cal.time).lef, simulate(on.inputs, MATRIX_ITER, on.chain, undefined, cal.time).lef);
-    mag += rel(magnitudeOf(off.inputs), magnitudeOf(on.inputs));
+    const rOff = simulate(off.inputs, MATRIX_ITER, off.chain, undefined, cal.time, off.damages), rOn = simulate(on.inputs, MATRIX_ITER, on.chain, undefined, cal.time, on.damages);
+    freq += rel(rOff.lef, rOn.lef);
+    // With several damages a measure can also keep an attack from the second one: the
+    // attack still happens, and costs less. Only the runs know how often.
+    mag += on.damages && rOff.lef > 0 ? (rOn.lef > 0 ? rel(perAttack(off, rOff), perAttack(on, rOn)) : 1) : rel(magnitudeOf(off.inputs), magnitudeOf(on.inputs));
   }
   return { frequency: freq / ops.length, magnitude: mag / ops.length };
 }

@@ -7,8 +7,9 @@
 // the table can be discussed, corrected and agreed. Editing here changes every result
 // in the app, which is why each table carries its question and its provenance next to
 // the inputs rather than in documentation somewhere else.
+import { sectorLabel, settingLabel } from "../domain/sectorLabels";
 import { useState } from "react";
-import { t as tr } from "../domain/i18n";
+import { getLanguage, t as tr } from "../domain/i18n";
 
 import type { Study } from "../domain/types";
 import { useStore } from "../domain/store";
@@ -160,9 +161,12 @@ export function CalibrationView({ study, color, scope = "all" }: {
   const [lvl, setLvl] = useState(cal.effect.levelWeight.length - 1);
   // The scale's own labels - "none / partial / substantial / full" - not invented ones.
   const tax = useStore((s) => s.taxonomy);
-  const levelLabels = tax.entityTypes.flatMap((t) => t.fields)
+  const rawLevels = tax.entityTypes.flatMap((t) => t.fields)
     .find((f) => f.key === "implementation_level")?.scaleLabels
     ?? cal.effect.levelWeight.map((_, i) => `level ${i + 1}`);
+
+  const levelLabels = getLanguage() === "de" && rawLevels.join("/") === "none/partial/substantial/full"
+    ? ["keine", "teilweise", "weitgehend", "vollständig"] : rawLevels;
 
   const put = (path: (string | number)[], value: unknown) => setCal(setIn(cal, path, value));
   /** Take a key out of a table - only ever a key the reader added; a bundled row is
@@ -413,11 +417,11 @@ export function CalibrationView({ study, color, scope = "all" }: {
           {f.sector.map((row: SectorRow, i: number) => (
             <div className="dial-row" key={i}>
               <span className="dial-k pair">
-                <select className="cal-sel" value={row.actor} onChange={(ev) => put(["frequency", "sector", i, "actor"], ev.target.value)}>
-                  {actors.map((a) => <option key={a}>{a}</option>)}
+                <select className="cal-sel" aria-label="Risk Source" value={row.actor} onChange={(ev) => put(["frequency", "sector", i, "actor"], ev.target.value)}>
+                  {actors.map((a) => <option key={a} value={a}>{settingLabel(a)}</option>)}
                 </select>
-                <select className="cal-sel" value={row.sector} onChange={(ev) => put(["frequency", "sector", i, "sector"], ev.target.value)}>
-                  {SECTORS.map((sc) => <option key={sc}>{sc}</option>)}
+                <select className="cal-sel" aria-label={tr("ui.range.sector", "Sector")} value={row.sector} onChange={(ev) => put(["frequency", "sector", i, "sector"], ev.target.value)}>
+                  {SECTORS.map((sc) => <option key={sc} value={sc}>{sectorLabel(sc)}</option>)}
                 </select>
               </span>
               <Dial name={`${row.actor} attacking ${row.sector}`} value={row.factor} dflt={1} lo={0.2} hi={4} step={0.05} kind="mult"
