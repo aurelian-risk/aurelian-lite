@@ -230,9 +230,18 @@ ok("...and mermaid is nowhere in it", !/mermaid/i.test(md));
   const wrecked = JSON.parse(JSON.stringify(study));
   const victim = wrecked.entities.find((e) => e.type === "requirement");
   victim.values.name = "Pipes | and\nnewlines";
-  const rows = reportMarkdown(tax, wrecked).split("\n").filter((l) => /^\|/.test(l));
-  const widths = new Set(rows.filter((l) => !/^\|[\s:|-]+\|$/.test(l)).map((l) => l.split("|").length));
-  ok("a value cannot end its row or its column early", widths.size <= 3, [...widths].join(","));
+  const tables = reportMarkdown(tax, wrecked).match(/(?:^\|.*\|\n)+/gm) ?? [];
+  ok("a value cannot end its row or its column early", tables.some(t => t.includes("Pipes") && t.includes("newlines"))
+    && tables.every(t => new Set(t.trim().split("\n").map(row => row.split(/(?<!\\)\|/).length)).size === 1));
+  const short = reportMarkdown(tax, study, true);
+  ok("summary keeps decisions in plain Markdown", short.includes("## Risk register") && short.includes("## Risk treatment")
+    && !/<svg|<table|## Quantitative risk/.test(short));
+  ok("full Markdown uses native tables and lists", !/<table|kc-wrap/.test(md) && md.includes("**Kill Chain**"));
+  for (const [label, report] of [["HTML", html], ["Markdown", md]]) {
+    const ids = [...report.matchAll(/#(section-\d+)/g)].map(m => m[1]);
+    ok(label + " contents link to unique chapters", ids.length > 5 && new Set(ids).size === ids.length
+      && ids.every(id => report.includes('id="' + id + '"')));
+  }
 
   // Dozens of rows are not read the way six are, and are set to fit a page.
   const many = JSON.parse(JSON.stringify(study));
@@ -266,6 +275,59 @@ ok("...and mermaid is nowhere in it", !/mermaid/i.test(md));
   const html = reportHtml(tax, study);
   ok("the link to the repository opens in a new tab - the report is the tab",
     /<a href="https:\/\/github\.com\/aurelian-risk\/aurelian-lite" target="_blank" rel="noopener noreferrer">/.test(html));
+}
+
+// ── text from a study is text ───────────────────────────────────────────────
+// A study arrives as a file from somebody else, and its texts go into a document opened in
+// the application's own origin. Whatever is written in any field, the report shows it.
+{
+  const X = `<img src=x onerror=alert(1)>`;
+  const hostile = [X, "# Not a heading", "---", "", "| a | b |", "|---|---|", "| c | d |", "", "```", "code", "```",
+    "[link](javascript:alert(1))", "", "- **Label:** no chip (3/4)", "- plain", "", "Kept **bold** and asset_id"].join("\n");
+  const title = `${X}\n# T |*_\`[a](javascript:b)" onload="z`;
+  const bad = JSON.parse(JSON.stringify(study)), badTax = JSON.parse(JSON.stringify(tax));
+  const taint = (v) => (typeof v === "string" ? v : "") + title;
+  Object.assign(bad, { name: taint("Study"), organization: taint("Org"), scope: hostile, sector: taint("Sector") });
+  for (const e of bad.entities) {
+    const t = badTax.entityTypes.find((x) => x.key === e.type);
+    e.source = title;
+    for (const f of t.fields) {
+      if (f.type === "textarea") e.values[f.key] = hostile;
+      else if (f.type === "text") e.values[f.key] = taint(e.values[f.key]);
+      else if (f.type === "enum" && !f.toggle && f.key === "category") e.values[f.key] = title;
+    }
+  }
+  bad.log = [{ seq: 1, ts: title, editor: title, kind: "update", entity: "x", entityType: "x", title, comment: title, prevHash: "", hash: "" }];
+  for (const t of badTax.entityTypes) { t.labelPlural = taint(t.labelPlural); for (const f of t.fields) { f.label = taint(f.label); if (f.scaleLabels) f.scaleLabels = f.scaleLabels.map(taint); } }
+  for (const g of badTax.groups) { g.label = taint(g.label); g.description = taint(g.description); }
+
+  // Every tag of the document, against the tags of the same report without the hostile text.
+  const tags = (h) => h.slice(h.indexOf("<body>")).match(/<[a-z][^>]*>/gi) ?? [];
+  const known = new Set(tags(reportHtml(tax, study)).map((x) => /^<([a-z0-9]+)/i.exec(x)[1]));
+  for (const [what, t] of [["records", tax], ["records and a taxonomy", badTax]]) {
+    const short = reportHtml(t, bad, true);
+    ok(`the summary holds against hostile ${what}`, !tags(short).some((x) => /^<(img|script)|\son\w+=/i.test(x)) && !/href="(?!https:|#section-\d+"|#contents")/.test(short)
+      && !reportMarkdown(t, bad, true).split("\n").some((l) => /^\s*<img|^# Not|^```/.test(l)));
+    const html = reportHtml(t, bad), all = tags(html);
+    ok(`no element comes out of hostile ${what}`, !all.some((x) => !known.has(/^<([a-z0-9]+)/i.exec(x)[1]) && !/^<(br|ol|em)\b/.test(x)), [...new Set(all.map((x) => x.slice(0, 40)))].filter((x) => /img|script/.test(x)).join(" "));
+    ok("...nor an attribute", !all.some((x) => /\son\w+=/i.test(x)));
+    ok("...nor a link", all.filter((x) => /^<a /.test(x)).length === (html.match(/<h2 /g) ?? []).length + 2 && !/href="(?!https:|#section-\d+"|#contents")/.test(html));
+    ok("...and nothing the report uses inside itself is left over", !/[\u0000-\u0008\u000b-\u001f]/.test(html + reportMarkdown(t, bad)));
+  }
+  const html = reportHtml(tax, bad);
+  const count = (h, re) => (h.match(re) ?? []).length;
+  const clean = reportHtml(tax, { ...study, log: bad.log });
+  for (const [what, re] of [["headings", /<h[1-4][ >]/g], ["tables", /<table/g], ["cards", /<div class="ent">/g], ["code blocks", /<pre/g], ["rules", /<hr>/g], ["level bars", /class="lvl/g]])
+    ok(`the document keeps its ${what}`, count(html, re) === count(clean, re), `${count(html, re)} against ${count(clean, re)}`);
+  ok("the text is shown as written", html.includes("&lt;img src=x onerror=alert(1)&gt;<br># Not a heading<br>---"));
+  ok("...with its own formatting", html.includes("<li><strong>Label:</strong> no chip (3/4)</li><li>plain</li>") && html.includes("Kept <strong>bold</strong> and asset_id"));
+  ok("the report runs no scripts, whatever is in it", /Content-Security-Policy" content="default-src 'none'/.test(html));
+
+  const m = reportMarkdown(tax, bad).split("\n");
+  ok("in Markdown no line of a record opens HTML, a heading or a table",
+    !m.some((l) => /^\s*<img|^# Not|^\|? ?a \| b|^```/.test(l)), m.find((l) => /^\s*<img|^# Not|^```/.test(l)));
+  ok("...and the lines are still there", m.some((l) => l.startsWith("\\# Not a heading")) && m.some((l) => l.startsWith("\\<img src=x")));
+  ok("a name of one word with underscores is not escaped", reportMarkdown(tax, { ...study, organization: "team_blue_7" }).includes(":** team_blue_7"));
 }
 
 console.log(`\n${pass}/${pass + fail} report assertions passed · ${fail} failed`);

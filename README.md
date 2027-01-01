@@ -114,6 +114,9 @@ control that mitigates it.
 <img src="docs/coverage.png" alt="Aurelian Lite - chain defence: attack-attempt outcome ring and per-tactic defence tiles" width="860">
 </div>
 
+- **Reports** - the full analysis or a risk summary, as a single HTML file with contents and
+  diagrams, ready to print, or as Markdown. Long texts keep their
+  [paragraphs, lists and emphasis](docs/text-format.md).
 - **Quality checks** - a completeness linter that surfaces gaps: uncovered kill-chain steps,
   untreated risks, kill chains defended by detection alone, monitored chains with nothing to
   respond with, and more.

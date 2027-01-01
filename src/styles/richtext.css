@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: MPL-2.0 · Copyright (c) Aurelian-Risk */
+/* Long texts with paragraphs and lists - see components/RichText.tsx. Size and colour come
+   from where the text stands. */
+.rich { line-height: 1.5; overflow-wrap: anywhere; }
+.rich p, .rich ul, .rich ol { margin: 0 0 0.45em; }
+.rich ul, .rich ol { padding-left: 1.5em; }
+.rich ul { list-style: disc; }
+.rich ol { list-style: decimal; }
+.rich li { margin: 0; }
+.rich strong { font-weight: 650; color: var(--fg); }
+.rich p:last-child, .rich ul:last-child, .rich ol:last-child { margin-bottom: 0; }
+
+/* One text, one size: folded in the row and open below it, both the size of the table. */
+.tbl .desc, .detail .d-desc { font-size: inherit; line-height: 1.5; }
+
+.rich-clamp { max-height: 6em; overflow: hidden; }
+.rich-clamp.open { max-height: none; }
+.rich-clamp.over { -webkit-mask-image: linear-gradient(#000 4.4em, transparent); mask-image: linear-gradient(#000 4.4em, transparent); }
+.rich-more { padding: 2px 0; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; }
+.rich-more:hover { text-decoration: underline; }
+.rich-more:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
+
+.long-field { grid-column: 1 / -1; margin: 0 0 12px; }
+
+/* The method's four stakeholder ratings, narrow enough to stand side by side. */
+.rate { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
+.rate .rate-n { min-width: 1ch; font-weight: 600; }
+
+/* A text of several paragraphs is written in a field that shows them. */
+.modal-lg .field textarea { field-sizing: content; min-height: 84px; max-height: 45vh; }

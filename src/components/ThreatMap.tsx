@@ -8,8 +8,8 @@
 import { useMemo, useState } from "react";
 import { t as tr } from "../domain/i18n";
 import type { EntityRecord, Study, Taxonomy } from "../domain/types";
-import { getType, optionLabel, recordTitle } from "../domain/taxonomy";
-import { ecosystemType, fmtLevel, thresholdsOf, threatMap, type Zone } from "../domain/ecosystem";
+import { fieldLabel, getType, optionLabel, ratingOf, recordTitle, scaleMax } from "../domain/taxonomy";
+import { THREAT_FIELDS, ecosystemType, fmtLevel, thresholdsOf, threatMap, type Zone } from "../domain/ecosystem";
 import { EntityModal } from "./EntityModal";
 import { useLanguage } from "./ui";
 
@@ -39,6 +39,7 @@ export function ThreatMap({ tax, study, color }: { tax: Taxonomy; study: Study; 
   const map = useMemo(() => threatMap(tax, study), [tax, study]);
   if (!type || !map) return null;
   const th = thresholdsOf(study), R = 190, C = 215;
+  const ratings = THREAT_FIELDS.map(key => type.fields.find(f => f.key === key)!);
   const catF = type.fields.find((f) => f.type === "enum" && !f.toggle);
   const highlight = (record: EntityRecord) => ({
     "data-active": active === record.id,
@@ -62,18 +63,27 @@ export function ThreatMap({ tax, study, color }: { tax: Taxonomy; study: Study; 
           <svg viewBox={`0 0 ${2 * C} ${2 * C}`} role="group" aria-label={tr("ui.threatmap.title", "Ecosystem threat map")}>
             <circle cx={C} cy={C} r={R} className="tm-zone" style={{ ["--z" as string]: ZONE_COLOR.watch }} />
             <circle cx={C} cy={C} r={R * map.rings.control} className="tm-zone" style={{ ["--z" as string]: ZONE_COLOR.control }} />
-            <circle cx={C} cy={C} r={R * map.rings.danger} className="tm-zone" style={{ ["--z" as string]: ZONE_COLOR.danger }} />
+            <circle cx={C} cy={C} r={R * map.rings.danger} className="tm-zone tm-danger" style={{ ["--z" as string]: ZONE_COLOR.danger }} />
+            <g className="tm-ticks" aria-hidden="true">
+              {Array.from({ length: 60 }, (_, i) => <line key={i} x1={C} x2={C} y1={C - R - 5}
+                y2={C - R - (i % 5 ? 8 : 13)} transform={`rotate(${i * 6} ${C} ${C})`} />)}
+            </g>
             {map.sectors.length > 1 && map.sectors.map((s) => {
               const [x, y] = at(R, s.from);
               return <line key={s.category} x1={C} y1={C} x2={x} y2={y} className="tm-spoke" />;
             })}
             <path d={`M${C-6} ${C}h12 M${C} ${C-6}v12`} stroke="var(--fg-muted)" />
+            {map.points.filter(p => p.record.id === active).map(p =>
+              <circle key={p.record.id} className="tm-orbit" cx={C} cy={C} r={R * Math.hypot(p.x, p.y)} stroke={ZONE_COLOR[p.zone]} />
+            )}
             {map.points.map((p) => (
-              <g key={p.record.id} className="tm-point" role="button" tabIndex={0} {...highlight(p.record)} aria-label={`${p.n} · ${recordTitle(type, p.record)} · ${zoneLabel(p.zone)}`}
+              <g key={p.record.id} className="tm-point" transform={`translate(${C + R * p.x} ${C + R * p.y})`}
+                style={{ ["--band" as string]: ZONE_COLOR[p.zone] }} role="button" tabIndex={0} {...highlight(p.record)} aria-label={`${p.n} · ${recordTitle(type, p.record)} · ${zoneLabel(p.zone)}`}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setRec(p.record); } }}>
                 <title>{`${recordTitle(type, p.record)} — ${fmtLevel(p.level)} · ${zoneLabel(p.zone)}`}</title>
-                <circle cx={C + R * p.x} cy={C + R * p.y} r={17} style={{ fill: ZONE_COLOR[p.zone] }} />
-                <text x={C + R * p.x} y={C + R * p.y + 5} textAnchor="middle">{p.n}</text>
+                <circle className="tm-halo" r={24} />
+                <circle className="tm-marker" r={17} />
+                <text dominantBaseline="central" textAnchor="middle">{p.n}</text>
               </g>
             ))}
           </svg>
@@ -88,12 +98,25 @@ export function ThreatMap({ tax, study, color }: { tax: Taxonomy; study: Study; 
           <h4>{tr("ui.threatmap.ranking", "Stakeholders by threat level")}</h4>
           <p>{tr("ui.threatmap.read", "The closer a stakeholder is to the centre, the greater the threat.")}</p>
           {[...map.points].sort((a, b) => b.level - a.level).map((p) => (
-            <button key={p.record.id} className="tm-row" {...highlight(p.record)}>
-              <span className="map-key" style={{ ["--band" as string]: ZONE_COLOR[p.zone] }}>{p.n}</span>
+            <button key={p.record.id} className="tm-row" style={{ ["--band" as string]: ZONE_COLOR[p.zone] }} {...highlight(p.record)}>
+              <span className="map-key">{p.n}</span>
               <span className="tm-name"><strong>{recordTitle(type, p.record)}</strong>
                 {catF && !!p.record.values[catF.key] && <small>{optionLabel(catF, String(p.record.values[catF.key]), type)}</small>}
               </span>
               <ThreatBadge level={p.level} zone={p.zone} />
+              <span className="tm-factors">
+                {ratings.map(f => {
+                  const value = ratingOf(p.record, f)!;
+                  const max = scaleMax(f);
+                  return <span key={f.key} className="tm-factor">
+                    <span>{fieldLabel(f, type)}</span>
+                    <b>{value}<small>/{max}</small></b>
+                    <span className="tm-meter" aria-hidden="true">
+                      {Array.from({ length: max }, (_, i) => <i key={i} data-filled={i < value} />)}
+                    </span>
+                  </span>;
+                })}
+              </span>
             </button>
           ))}
           {map.unrated.length > 0 && (

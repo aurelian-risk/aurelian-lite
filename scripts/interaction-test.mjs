@@ -37,9 +37,9 @@ try {
   };
 
   await page.goto(url);
-  await el(".sample-choice").click();
-  assert.equal(await el(".sample-path").count(), 0);
-  await el(".sample-choice").click();
+  await el(".sample-path").waitFor();
+  assert.equal(await page.locator(".library-card").count(), 0);
+  assert.equal(await page.locator(".sample-path li svg").count(), 3);
   await page.getByText("Beispielstudie laden").click();
   await tab(3);
   const text = await selectText(".row-clickable .desc");
@@ -109,6 +109,11 @@ try {
 
   await tab(1);
   await el(".radar-legend button").click();
+  const polygons = page.locator(".radar-svg g");
+  await page.locator(".radar-legend .rl-item").nth(1).hover();
+  assert.equal(await polygons.nth(1).getAttribute("data-highlight"), "true");
+  await page.mouse.move(0, 0);
+  assert.equal(await polygons.first().getAttribute("data-highlight"), "true", "Hover restores the pinned series");
   assert.equal(await el(".radar-legend button").getAttribute("aria-pressed"), "true");
   await tab(2);
   const colors = async selector => page.locator(selector).evaluateAll(items =>
@@ -133,8 +138,9 @@ try {
   console.log("Simulation, keyboard adjustments and calibration menu passed");
 
   await tab(7);
-  await selectText(".flow-node .node-name");
-  assert.equal(await el(".flow-node.selected").count(), 0);
+  await el(".ff-entry").click();
+  await selectText(".ff-card h2");
+  assert.ok(await el(".ff-map").isVisible());
   console.log("Flow text selection passed");
 } finally {
   await browser.close();

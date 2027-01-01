@@ -3,7 +3,7 @@
 // the schema (entity types + fields) followed by the data (entities with
 // relationships resolved to names). Paste into an LLM chat as grounded context.
 import type { EntityRecord, EntityTypeDef, FieldDef, FieldValue, Study, Taxonomy } from "./types";
-import { t as tr, tn } from "./i18n";
+import { getLanguage, t as tr, tn } from "./i18n";
 import { columnFields, fieldLabel, getType, groupDescription, groupLabel, isSetBack, optionLabel, optionLabels, ratingOf, recordTitle, scaleLabel, scaleMax, typeLabel, typeLabelPlural } from "./taxonomy";
 import { band, logTicks, type Band } from "./viz";
 import { spreadColumn } from "./graph";
@@ -19,6 +19,8 @@ import { measureWorth } from "./worth";
 import { llmContext, quantSeed } from "./llmcontext";
 import { ecosystemType, fmtLevel, thresholdsOf, threatLevel, threatMap, zoneOf, type Zone } from "./ecosystem";
 import { scenarioGroups, strategicModel, type Gap } from "./scenarios";
+import { LEVEL, raw, rawOf, unveil, unveilHtml, unveilMarkdown, veiled } from "./reporttext";
+import { richTextHtml, richTextMarkdown } from "./richtext";
 
 function fieldSpec(f: FieldDef, tax: Taxonomy): string {
   const parts: string[] = [f.type];
@@ -259,7 +261,7 @@ function ecosystemSection(tax: Taxonomy, study: Study): string[] {
   const L = [`## ${tr("ui.threatmap.title", "Ecosystem threat map")}\n`,
     `_${tr("ui.report.threat-lede", "Threat level = (dependency × penetration) / (cyber maturity × trust). Closer to the centre is more dangerous: danger zone from {0}, control zone from {1}.")
       .replace("{0}", fmtLevel(th.danger)).replace("{1}", fmtLevel(th.control))}_\n`,
-    `<div align="center">${p.join("")}</div>`, "",
+    raw(`<div align="center">${p.join("")}</div>`), "",
     `| # | ${typeLabel(t)} | ${catF ? fieldLabel(catF, t) : ""} | ${tr("ui.threatmap.level", "Threat level")} |`, "| --- | --- | --- | --- |"];
   for (const q of [...map.points].sort((a, b) => b.level - a.level))
     L.push(`| ${q.n} | ${cellText(recordTitle(t, q.record))} | ${catF ? cellText(valueMd(catF, q.record.values[catF.key] ?? null, tax, study, t)) : ""} | ${fmtLevel(q.level)} · ${zoneWord(q.zone)} |`);
@@ -348,7 +350,7 @@ function assetHeatmapSection(tax: Taxonomy, study: Study): string | null {
     const kids = t.sup.map((sa) => `  - ${mm(recordTitle(supp!, sa), 60)}${typeF && sa.values[typeF.key] ? ` _(${mm(optionLabel(typeF, String(sa.values[typeF.key]), supp), 20)})_` : ""}`);
     return [headLine, ...kids].join("\n");
   }).join("\n");
-  return `<div align="center">${p.join("")}</div>\n\n${tree}\n`;
+  return `${raw(`<div align="center">${p.join("")}</div>`)}\n\n${tree}\n`;
 }
 
 const SERIES_HEX = ["#2a9d8f", "#7c5cbb", "#e0a13a", "#d1495b", "#4f8fd0", "#2fa36f", "#b5651d", "#3a7ca5"];
@@ -724,7 +726,7 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
     && study.entities.some((s) => s.type === stepType.key && s.values[parentF.key] === e.id));
   if (!ops.length) return null;
 
-  const L: string[] = ["---\n", "## Quantitative risk\n",
+  const L: string[] = ["---\n", `## ${tr("ui.report.quant", "Quantitative risk")}\n`,
     "_Monte-Carlo simulation (loss event frequency × loss magnitude), derived from the qualitative model. Annual loss shown with vs. without the current controls._\n"];
   const row = (k: string, a: string, b: string) => `<tr><td>${esc(k)}</td><td class="num">${a}</td><td class="num">${b}</td></tr>`;
   // The study's own calibration, as the screen uses it. The report read the shipped
@@ -742,28 +744,28 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
     const benefit = rWo.ale.mean - rW.ale.mean;
     const benefitPct = rWo.ale.mean > 0 ? Math.round((benefit / rWo.ale.mean) * 100) : 0;
     L.push(`### ${recordTitle(opType, op)}`);
-    L.push(`<table class="qt-tbl"><thead><tr><th>Metric</th><th class="num">Inherent<br>(no controls)</th><th class="num">Residual<br>(with controls)</th></tr></thead><tbody>`
+    L.push(raw(`<table class="qt-tbl"><thead><tr><th>Metric</th><th class="num">Inherent<br>(no controls)</th><th class="num">Residual<br>(with controls)</th></tr></thead><tbody>`
       + row("Expected annual loss (ALE)", fmtMoney(rWo.ale.mean), `<strong>${esc(fmtMoney(rW.ale.mean))}</strong>`)
       + row("P90 / P99 (bad years)", `${esc(fmtMoney(rWo.ale.p90))} / ${esc(fmtMoney(rWo.ale.p99))}`, `${esc(fmtMoney(rW.ale.p90))} / ${esc(fmtMoney(rW.ale.p99))}`)
       + row("Loss event frequency", esc(fmtRate(rWo.lef)), esc(fmtRate(rW.lef)))
       + row("Vulnerability P(adversary > control)", fmtPct(rWo.vuln), fmtPct(rW.vuln))
       + row("Loss magnitude / event", esc(fmtMoney(perEvent(rWo))), esc(fmtMoney(perEvent(rW))))
-      + `</tbody></table>`);
+      + `</tbody></table>`));
     L.push(`Controls cut the mean annual loss by **${fmtMoney(benefit)}** (-${benefitPct}%).`);
     L.push("");
     if (rW.damages) {
       const label = (id: string) => { const e = study.entities.find((x) => x.id === id), t = e && getType(tax, e.type); return e && t ? recordTitle(t, e) : id; };
       const wo = (id: string) => rWo.damages?.items.find((x) => x.id === id)?.perYear ?? 0;
-      L.push(`<table class="qt-tbl"><thead><tr><th>${esc(tr("ui.damages.title", "What one attack does"))}</th><th class="num">Per year<br>(no controls)</th><th class="num">Per year<br>(with controls)</th><th class="num">Mean annual loss<br>(with controls)</th></tr></thead><tbody>`
+      L.push(raw(`<table class="qt-tbl"><thead><tr><th>${esc(tr("ui.damages.title", "What one attack does"))}</th><th class="num">Per year<br>(no controls)</th><th class="num">Per year<br>(with controls)</th><th class="num">Mean annual loss<br>(with controls)</th></tr></thead><tbody>`
         + rW.damages.items.map((x) => `<tr><td>${esc(label(x.id))}</td><td class="num">${esc(fmtRate(wo(x.id)))}</td><td class="num">${esc(fmtRate(x.perYear))}</td><td class="num">${esc(fmtMoney(x.loss))}</td></tr>`).join("")
-        + `<tr><td>${esc(tr("ui.damages.follow-on", "Follow-on loss, once per attack"))}</td><td></td><td></td><td class="num">${esc(fmtMoney(rW.damages.followOn))}</td></tr></tbody></table>`);
+        + `<tr><td>${esc(tr("ui.damages.follow-on", "Follow-on loss, once per attack"))}</td><td></td><td></td><td class="num">${esc(fmtMoney(rW.damages.followOn))}</td></tr></tbody></table>`));
       L.push("");
     }
     // What became of the attempts, not how much of the chain is "covered". A measure
     // stops an attacker at the step it acts on, or catches him on the way, or does
     // neither and reduces the loss instead - an averaged coverage figure cannot say which,
     // and the traversal that produced these numbers can.
-    L.push(`<div align="center">${outcomeBarSvg(rW)}</div>`);
+    L.push(raw(`<div align="center">${outcomeBarSvg(rW)}</div>`));
     L.push("");
     const stopped = Math.round((1 - rW.vuln) * 100);
     const atStart = Math.round(rW.blockedAtBaseline * 100);
@@ -780,9 +782,9 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
         return st && t ? recordTitle(t, st) : id.slice(0, 8);
       };
       L.push("");
-      L.push("<table class=\"qt-tbl\"><thead><tr><th>Attempts stop at</th><th class=\"num\">Share of all attempts</th></tr></thead><tbody>"
+      L.push(raw("<table class=\"qt-tbl\"><thead><tr><th>Attempts stop at</th><th class=\"num\">Share of all attempts</th></tr></thead><tbody>"
         + deaths.map((b) => `<tr><td>${esc(nameOf(b.id))}</td><td class="num">${fmtPct(b.p)}</td></tr>`).join("")
-        + "</tbody></table>");
+        + "</tbody></table>"));
     }
     L.push("");
     // The same reading the app gives, from the same run: which ordinary year actually
@@ -790,7 +792,7 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
     const ref = CHANCE_RANKS.find((b) => b.p <= 1 - rW.zeroShare) ?? CHANCE_RANKS[CHANCE_RANKS.length - 1];
     const badW = lossAtChance(rW, ref.p), badWo = lossAtChance(rWo, ref.p);
     const quiet = Math.round(rW.zeroShare * 100);
-    L.push(`<div align="center">${lossCurveSvg(rW, rWo, ref.p)}</div>`);
+    L.push(raw(`<div align="center">${lossCurveSvg(rW, rWo, ref.p)}</div>`));
     L.push("");
     L.push((quiet > 0 ? `**${quiet} years in 100 cost nothing at all.** ` : "")
       + (badW != null
@@ -808,7 +810,7 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
         ? fmtPct(v) : k === "attemptRate" ? fmtRate(v) : k === "respondDays" ? `${v < 1 ? (v * 24).toFixed(1) + " h" : v.toFixed(1) + " d"}` : fmtMoney(v);
       const carry = carriers(sens).map((w) => nameOf(w.key));
       const next = sens.swings[carry.length];
-      L.push(`<div align="center">${tornadoSvg(sens, nameOf, bandOf)}</div>`);
+      L.push(raw(`<div align="center">${tornadoSvg(sens, nameOf, bandOf)}</div>`));
       L.push("");
       L.push(carry.length === 0
         ? "No single factor moves the mean by more than the simulation's own noise."
@@ -825,7 +827,7 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
     const anyCost = worth.rows.some((r) => r.costPerYear != null);
     L.push("### What each measure buys", "");
     L.push(`_Mean annual loss avoided by each measure across the quantified scenarios — today, and once the measure is implemented and fully rolled out. The scenario is re-simulated with the measure taken out and with it finished; the difference is what it buys. ${anyCost ? `Ranked by loss avoided per euro of yearly cost where a cost is given (a one-off cost spread over ${worth.horizonYears} years).` : "No measure carries a cost; ranked by loss avoided."} A figure inside the simulation's own noise (±${fmtMoney(worth.noise)}) is not a finding about the measure._`, "");
-    L.push(`<table class="qt-tbl"><thead><tr><th>Measure</th><th>Class · state</th><th class="num">Avoids today</th><th class="num">Once complete</th><th class="num">Cost / yr</th><th class="num">Per €</th></tr></thead><tbody>`
+    L.push(raw(`<table class="qt-tbl"><thead><tr><th>Measure</th><th>Class · state</th><th class="num">Avoids today</th><th class="num">Once complete</th><th class="num">Cost / yr</th><th class="num">Per €</th></tr></thead><tbody>`
       + worth.rows.map((r) => {
         const t = getType(tax, r.measure.type)!;
         const implF = t.fields.find((f) => f.key === "implementation_level");
@@ -833,7 +835,7 @@ function quantSection(tax: Taxonomy, study: Study): string[] | null {
         const st = [String(r.measure.values.measure_type ?? "unclassified"), String(r.measure.values.status ?? "").toLowerCase(), lv].filter(Boolean).join(" · ");
         const per = r.complete ? r.perEuro : r.perEuroIfComplete;
         return `<tr><td>${esc(recordTitle(t, r.measure))}</td><td>${esc(st)}</td><td class="num">${esc(fmtMoney(r.avoided))}</td><td class="num">${r.complete ? "complete" : esc(fmtMoney(r.avoidedIfComplete))}</td><td class="num">${r.costPerYear != null ? esc(fmtMoney(r.costPerYear)) : "—"}</td><td class="num">${per != null ? `${per.toFixed(1)}×` : "—"}</td></tr>`;
-      }).join("") + "</tbody></table>", "");
+      }).join("") + "</tbody></table>"), "");
   }
   return L;
 }
@@ -845,7 +847,7 @@ const FACTOR_NAME: Record<keyof QuantInputs, string> = {
 
 /** Risk-treatment plan + residual risk matrix (inherent -> residual after the
  *  applied measures). Null when no treatments exist. */
-function treatmentSection(tax: Taxonomy, study: Study): string[] | null {
+function treatmentSection(tax: Taxonomy, study: Study, chart = true): string[] | null {
   const treatType = tax.entityTypes.find((t) => t.fields.some((f) => f.type === "ref" && f.refType)
     && t.fields.some((f) => f.key === "decision") && t.fields.some((f) => f.key === "status"));
   const refF = treatType?.fields.find((f) => f.type === "ref" && f.refType);
@@ -889,8 +891,9 @@ function treatmentSection(tax: Taxonomy, study: Study): string[] | null {
       f && typeof v === "string" && v ? esc(optionLabel(f, v, treatType)) : cell(v);
     tbl += `<tr><td>${risk ? esc(recordTitle(riskType, risk)) : "—"}</td><td>${opt(decF, decF && t.values[decF.key])}</td><td>${cell(ownF && t.values[ownF.key])}</td><td>${cell(ddF && t.values[ddF.key])}</td><td>${opt(stF, stF && t.values[stF.key])}</td><td>${shift}</td></tr>`;
   }
-  L.push(tbl + "</tbody></table>", "");
+  L.push(raw(tbl + "</tbody></table>"), "");
 
+  if (!chart) return L;
   const treatOf = new Map<string, EntityRecord>();
   for (const t of treatments) { const sid = t.values[refF.key]; if (typeof sid === "string") treatOf.set(sid, t); }
   const posFn = (e: EntityRecord) => {
@@ -898,19 +901,81 @@ function treatmentSection(tax: Taxonomy, study: Study): string[] | null {
     return t ? residualPos(study, tax, e, t, xF.key, yF.key) : { x: Number(e.values[xF.key]) || 1, y: Number(e.values[yF.key]) || 1 };
   };
   const svg = riskMatrixSvg(tax, study, { posFn });
-  if (svg) { L.push("**Residual risk matrix** (position after treatment)  ", `<div align="center">${svg}</div>`, ""); }
+  if (svg) { L.push(`**${tr("ui.report.residual", "Residual risk matrix after treatment")}**  `, raw(`<div align="center">${svg}</div>`), ""); }
   return L;
 }
 
-export function reportMarkdown(tax: Taxonomy, study: Study): string {
+export function reportMarkdown(tax: Taxonomy, study: Study, brief = false): string {
+  const v = veiled(tax, study);
+  return unveilMarkdown(reportSource(v.tax, v.study, "markdown", brief));
+}
+
+// The generated treatment and simulation tables contain escaped text, line breaks
+// and emphasis only. Preserve numeric alignment in native Markdown tables.
+function markdownTable(table: string): string {
+  const rows = [...table.matchAll(/<tr>([\s\S]*?)<\/tr>/g)];
+  const lines: string[] = [];
+  rows.forEach((row, i) => {
+    const cells = [...row[1].matchAll(/<t[hd]([^>]*)>([\s\S]*?)<\/t[hd]>/g)];
+    const values = cells.map(([, , text]) => text.replace(/<br>|[\r\n]+/g, " ")
+      .replace(/<\/?strong>/g, "**").replace(/\|/g, "&#124;"));
+    lines.push("| " + values.join(" | ") + " |");
+    if (!i) lines.push("|" + cells.map(([, attrs]) => attrs.includes('"num"') ? "---:" : "---").join("|") + "|");
+  });
+  return lines.join("\n");
+}
+
+/** Whether a text uses the format or is one plain line, which needs no passage of its own. */
+const isLong = (v: FieldValue | undefined): boolean => typeof v === "string" && /[\n*\\]|^\s*(-|\d+\.)\s/.test(unveil(v));
+
+function reportTitle(brief: boolean): string {
+  return brief ? tr("ui.report.brief", "Risk summary") : PRODUCT.documentTitle ?? tr("ui.report.title", "Risk Analysis Report");
+}
+
+/** The report as Markdown with its texts still veiled - see reporttext.ts. A line of HTML
+ *  has to be marked with raw(), or it is printed as text. */
+function reportSource(tax: Taxonomy, study: Study, format: "html" | "markdown", brief: boolean): string {
+  const markdown = format === "markdown";
   const L: string[] = [];
-  L.push(`# ${study.name} - ${PRODUCT.documentTitle ?? tr("ui.report.title", "Risk Analysis Report")}`);
+  const longText = (v: FieldValue | undefined): string => {
+    const s = unveil(String(v ?? ""));
+    return markdown ? richTextMarkdown(s) : raw(`<div class="rt">${richTextHtml(s)}</div>`);
+  };
+  L.push(`# ${study.name} — ${reportTitle(brief)}`);
   const meta: string[] = [];
   if (study.organization) meta.push(`**${tr("ui.report.organization", "Organization")}:** ${study.organization}`);
-  if (study.scope) meta.push(`**${tr("ui.report.scope", "Scope")}:** ${study.scope}`);
+  // A perimeter of one line stands with the other facts; a longer one follows them.
+  const scopeText = unveil(study.scope).trim(), scopeBelow = isLong(study.scope);
+  if (scopeText && !scopeBelow) meta.push(`**${tr("ui.report.scope", "Scope")}:** ${study.scope}`);
   meta.push(`**${tr("ui.report.generated", "Generated")}:** ${new Date().toISOString().slice(0, 10)}`);
-  L.push(meta.join("  \n"));
+  L.push("", meta.join("  \n"));
+  const risk = riskMatrixType(tax);
+  const loose = unplacedRisks(tax, study);
+  const total = study.entities.filter(e => e.type === risk?.key && !isSetBack(tax, e)).length;
+  if (total) {
+    L.push("", `**${tr("ui.report.in-scope", "Risks in scope")}** ${total} · **${tr("ui.report.rated", "Rated")}** ${total - loose.length} · **${tr("ui.report.unrated", "Unrated")}** ${loose.length}`);
+  }
+  const contentsAt = L.length;
+  if (brief) {
+    L.push("", `## ${tr("ui.report.register", "Risk register")}`, "");
+    if (risk && total) {
+      const [x, y] = risk.fields.filter(f => f.type === "scale");
+      const clean = (v: string) => v.replace(/[\r\n]+/g, " ").replace(/\|/g, " / ");
+      L.push(`| ${typeLabel(risk)} | ${fieldLabel(x, risk)} | ${fieldLabel(y, risk)} |`, "|---|---|---|");
+      for (const e of study.entities.filter(e => e.type === risk.key && !isSetBack(tax, e))) {
+        const rating = (f: FieldDef) => ratingOf(e, f) === null ? "—" : clean(ratingLabel(e, f));
+        L.push(`| ${clean(recordTitle(risk, e))} | ${rating(x)} | ${rating(y)} |`);
+      }
+      L.push("");
+      const matrix = !markdown && riskMatrixSvg(tax, study);
+      if (matrix) L.push(raw(`<div align="center">${matrix}</div>`), "");
+      const treatment = treatmentSection(tax, study, !markdown);
+      L.push(...(treatment ?? [tr("ui.report.no-treatment", "No risk treatment recorded.")]));
+    } else L.push(tr("ui.report.no-risk", "No strategic scenarios in scope."));
+    return finishReport(L, markdown, contentsAt);
+  }
   L.push("");
+  if (scopeBelow) L.push(`**${tr("ui.report.scope", "Scope")}:**`, "", longText(study.scope), "");
 
   L.push("---\n");
 
@@ -959,10 +1024,9 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
   const svg = riskMatrixSvg(tax, study);
   if (svg) {
     L.push(`## ${tr("ui.report.risk-matrix", "Risk matrix")}\n`);
-    L.push(`<div align="center">${svg}</div>`);
+    L.push(raw(`<div align="center">${svg}</div>`));
     L.push("");
   }
-  const loose = unplacedRisks(tax, study);
   if (loose.length) L.push(`_${tr("ui.riskmatrix.not-rated", "Not rated, so not placed:")} ${loose.map((s) => mm(s, 80)).join(" · ")}_\n`);
 
   L.push(...scenarioSection(tax, study), ...ecosystemSection(tax, study));
@@ -970,7 +1034,7 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
   const flow = attackFlowSvg(tax, study);
   if (flow) {
     L.push(`## ${tr("ui.report.attack-paths", "Attack paths (origin -> action -> result)")}\n`);
-    L.push(`<div align="center">${flow}</div>`);
+    L.push(raw(`<div align="center">${flow}</div>`));
     L.push("");
   }
 
@@ -981,11 +1045,11 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
     if (actors.length) {
       L.push(`## ${tr("ui.report.threat-landscape", "Threat landscape & attacker profiles")}\n`);
       const radar = threatRadarSvg(tax, study);
-      if (radar) { L.push(`<div align="center">${radar}</div>`); L.push(""); }
+      if (radar) { L.push(raw(`<div align="center">${radar}</div>`)); L.push(""); }
       for (const a of actors) {
         const bars = scaleBarsSvg(attackerType, a);
         L.push(`**${recordTitle(attackerType, a)}**  `);
-        if (bars) L.push(`<div align="center">${bars}</div>`);
+        if (bars) L.push(raw(`<div align="center">${bars}</div>`));
         L.push("");
       }
     }
@@ -1007,7 +1071,7 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
   const kcTacticF = kcStepType?.fields.find((f) => f.type === "enum");
   const kcTechF = kcStepType?.fields.find((f) => f.type === "text" && f.key !== (kcStepType?.titleField ?? "name"));
   const kcOpKey = kcParentF?.refType;
-  const kcStepsHtml = (op: EntityRecord): string => {
+  const kcSteps = (op: EntityRecord): string => {
     if (!kcStepType || !kcParentF || !kcOrderF) return "";
     const steps = study.entities.filter((s) => s.type === kcStepType.key && s.values[kcParentF.key] === op.id && !isSetBack(tax, s))
       .sort((a, b) => Number(a.values[kcOrderF.key] || 0) - Number(b.values[kcOrderF.key] || 0));
@@ -1015,8 +1079,11 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
     const rows = steps.map((s, i) => {
       const tac = kcTacticF ? String(s.values[kcTacticF.key] ?? "") : "";
       const tech = kcTechF ? String(s.values[kcTechF.key] ?? "") : "";
+      if (markdown) return `${i + 1}. ` + [recordTitle(kcStepType, s), tac, tech].filter(Boolean)
+        .map(v => esc(v.replace(/[\r\n]+/g, " "))).join(" · ") + "\n";
       return `<li><span class="kc-n">${i + 1}</span><span class="kc-body"><span class="kc-name">${esc(recordTitle(kcStepType, s))}</span>${tac ? `<span class="kc-tac">${esc(tac)}</span>` : ""}</span>${tech ? `<span class="kc-tech">${esc(tech)}</span>` : ""}</li>`;
     }).join("");
+    if (markdown) return `\n**Kill Chain**\n\n${rows}`;
     return `<div class="kc-wrap"><div class="kc-h">Kill chain · ${tn("report.steps", steps.length, "{0} step", "{0} steps")}</div><ol class="kc">${rows}</ol></div>`;
   };
 
@@ -1060,24 +1127,27 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
       for (const e of items) {
         L.push(`#### ${recordTitle(t, e)}`);
         if (e.source) L.push(`_Source: ${esc(e.source)}_`);
-        if (descF && e.values[descF.key]) L.push(String(e.values[descF.key]));
+        if (descF && e.values[descF.key]) L.push(longText(e.values[descF.key]), "");
+        // Any further long text is a passage of its own under its label; one line is a chip.
+        for (const f of t.fields) if (f.type === "textarea" && f.key !== descF?.key && isLong(e.values[f.key]))
+          L.push(`**${fieldLabel(f, t)}:**`, "", longText(e.values[f.key]), "");
         const attrs: string[] = [];
         for (const f of t.fields) {
-          if (f.key === titleKey || f.key === descF?.key) continue;
-          const raw = e.values[f.key];
-          const val = valueMd(f, raw ?? null, tax, study, t);
+          if (f.key === titleKey || f.key === descF?.key || (f.type === "textarea" && isLong(e.values[f.key]))) continue;
+          const rated = e.values[f.key];
+          const val = valueMd(f, rated ?? null, tax, study, t);
           if (val === "—") continue;
-          if (f.type === "scale" && typeof raw === "number") {
+          if (f.type === "scale" && typeof rated === "number") {
             // Encode the level so the HTML report can draw a mini level bar: (n/m)
             // for "higher = worse" scales, [n/m] for "higher = better" (positive).
-            const br = f.polarity === "positive" ? `[${raw}/${scaleMax(f)}]` : `(${raw}/${scaleMax(f)})`;
+            const br = f.polarity === "positive" ? `${LEVEL}[${rated}/${scaleMax(f)}]` : `${LEVEL}(${rated}/${scaleMax(f)})`;
             attrs.push(`**${fieldLabel(f, t)}:** ${val} ${br}`);
           } else attrs.push(`**${fieldLabel(f, t)}:** ${val}`);
         }
         const threat = threatText(t, e, study);
         if (threat) attrs.push(`**${tr("ui.threatmap.level", "Threat level")}:** ${threat}`);
         if (attrs.length) L.push(attrs.map((a) => `- ${a}`).join("\n"));
-        if (kcStepType && t.key === kcOpKey) { const kc = kcStepsHtml(e); if (kc) L.push(kc); }
+        if (kcStepType && t.key === kcOpKey) { const kc = kcSteps(e); if (kc) L.push(markdown ? kc : raw(kc)); }
         L.push("");
       }
     }
@@ -1171,7 +1241,7 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
         const defends = (m: EntityRecord) => { const c = effectClassOf(m); return c === "Preventive" || c === "Detective"; };
         const defended = steps.filter((s) => covering(s.id).some(defends)).length;
         L.push(`### ${recordTitle(opType, op)} - ${tr("ui.report.n-of-m-defended", "{0}/{1} steps defended").replace("{0}", String(defended)).replace("{1}", String(steps.length))}`);
-        L.push(`<div align="center">${killChainSvg(op, steps, covering)}</div>`);
+        L.push(raw(`<div align="center">${killChainSvg(op, steps, covering)}</div>`));
         for (const s of steps) {
           const cov = covering(s.id);
           // Each measure with the class it acts through, so "covered" cannot be mistaken
@@ -1201,7 +1271,7 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
   if (fwRadar) {
     L.push("---\n");
     L.push(`## ${tr("ui.report.compliance-coverage", "Compliance coverage")}\n`);
-    L.push(`<div align="center">${fwRadar}</div>`);
+    L.push(raw(`<div align="center">${fwRadar}</div>`));
     L.push("");
   }
 
@@ -1209,9 +1279,25 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
   const quant = quantSection(tax, study);
   if (quant) L.push(...quant);
 
-  L.push("---\n");
-  L.push("_Generated with Aurelian Lite - structured cyber & information security analysis (offline)._  ");
+  return finishReport(L, markdown, contentsAt);
+}
+
+function finishReport(L: string[], markdown: boolean, contentsAt: number): string {
+  L.push("", "---\n");
+  L.push(`_${tr("ui.report.footer", "Generated offline with Aurelian Lite.")}_  `);
   L.push("[github.com/aurelian-risk/aurelian-lite](https://github.com/aurelian-risk/aurelian-lite)");
+  if (markdown) {
+    const links: string[] = [];
+    L.forEach((block, i) => {
+      if (rawOf(block)?.startsWith("<table")) L[i] = markdownTable(block);
+      if (!block.startsWith("## ")) return;
+      const id = "section-" + (links.length + 1);
+      const label = block.slice(3).trim().replace(/[\[\]]/g, "\\$&");
+      links.push(`1. [${label}](#${id})`);
+      L[i] = `${raw(`<a id="${id}"></a>`)}\n\n${block}`;
+    });
+    L.splice(contentsAt, 0, "", `**${tr("ui.report.contents", "Contents")}**`, "", ...links);
+  }
   return L.join("\n").trim() + "\n";
 }
 
@@ -1221,14 +1307,15 @@ export function reportMarkdown(tax: Taxonomy, study: Study): string {
 // scripts or CDN - that opens in a new tab and prints cleanly.
 
 /** Minimal Markdown→HTML for OUR generated report subset (headings, bold/italic,
- *  links, lists, ``` fences incl. mermaid, `<div>`/SVG passthrough, hr, breaks). */
+ *  links, lists, ``` fences incl. mermaid, hr, breaks). HTML passes only where the report
+ *  marked the line as its own; any other `<` is text. */
 function mdToHtml(md: string): string {
   const inline = (s: string) => esc(s)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     // An external link leaves the report otherwise - and the report is the tab.
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, t: string, h: string) =>
-      /^https?:/i.test(h) ? `<a href="${h}" target="_blank" rel="noopener noreferrer">${t}</a>` : `<a href="${h}">${t}</a>`)
+      /^https?:/i.test(h) ? `<a href="${h}" target="_blank" rel="noopener noreferrer">${t}</a>` : t)
     .replace(/_([^_\n]+)_/g, "<em>$1</em>");
   // Inside an entity card, an attribute list item ("**Label:** value") is rendered
   // as a field chip: an uppercase caption plus an elevated value. A trailing (n/m)
@@ -1237,7 +1324,7 @@ function mdToHtml(md: string): string {
     const fm = content.match(/^\*\*(.+?):\*\*\s*(.*)$/);
     if (!fm) return `<li>${inline(content)}</li>`;
     const label = fm[1]; let value = fm[2], bar = "";
-    const lm = value.match(/^(.*?)\s*([([])(\d+)\/(\d+)[)\]]\s*$/);
+    const lm = value.match(/^(.*?)\s*\u0002([([])(\d+)\/(\d+)[)\]]\s*$/);   // \u0002 is LEVEL
     if (lm) {
       value = lm[1];
       const n = +lm[3], max = +lm[4], positive = lm[2] === "[";
@@ -1277,7 +1364,8 @@ function mdToHtml(md: string): string {
       else out.push(`<h${lvl}>${inline(h[2])}</h${lvl}>`);
       i++; continue;
     }
-    if (trimmed.startsWith("<")) { closeLists(); out.push(trimmed); i++; continue; } // raw HTML / SVG
+    const own = rawOf(line);
+    if (own !== null) { closeLists(); out.push(own); i++; continue; }
     // A pipe table. Without this the whole table falls through to the paragraph branch and
     // arrives as a wall of vertical bars - which is what the document-control and
     // change-record sections looked like, at the very top of every report.
@@ -1317,7 +1405,7 @@ function mdToHtml(md: string): string {
     }
     closeLists();
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() !== "" && !/^```/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i]) && lines[i].trim() !== "---" && !/^\s*-\s+/.test(lines[i]) && !lines[i].trim().startsWith("<")) {
+    while (i < lines.length && lines[i].trim() !== "" && !/^```/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i]) && lines[i].trim() !== "---" && !/^\s*-\s+/.test(lines[i]) && rawOf(lines[i]) === null) {
       para.push(inline(lines[i].replace(/\s+$/, "")) + (/\s{2,}$/.test(lines[i]) ? "<br>" : ""));
       i++;
     }
@@ -1375,6 +1463,13 @@ body { margin: 0; background: #eef0f4; color: #1c2430;
   box-shadow: 0 1px 3px rgba(20,30,50,0.05); break-inside: avoid; }
 .report .ent h4 { margin: 0; font-size: 14.5px; font-weight: 650; color: #1c2430; letter-spacing: -0.005em; }
 .report .ent > p { margin: 5px 0 0; color: #55606f; font-size: 12.5px; }
+/* a long text with its paragraphs and lists */
+.report .rt > :first-child { margin-top: 0; }
+.report .rt > :last-child { margin-bottom: 0; }
+.report .ent .rt { margin: 5px 0 0; color: #55606f; font-size: 12.5px; }
+.report .ent .rt p { margin: 5px 0 0; }
+.report .ent .rt ul, .report .ent .rt ol { display: block; margin: 5px 0 0; padding-left: 20px; }
+.report .ent .rt ul { list-style: disc; }
 .report .ent > em { display: inline-block; margin-top: 5px; font-size: 11px; color: #8a93a0; }
 /* attribute grid: each item is an elevated "field chip" (caption + value) */
 .report .ent ul { list-style: none; margin: 11px 0 0; padding: 0;
@@ -1431,6 +1526,47 @@ body { margin: 0; background: #eef0f4; color: #1c2430;
    the edge of the page because they happened to sit beside a number. */
 .report .num { text-align: right; font-variant-numeric: tabular-nums; }
 .report table.qt-tbl tbody tr:first-child td { font-size: 13.5px; }
+nav, .to-index { display: none; }
+@media screen {
+  body { display: grid; grid-template-columns: 248px minmax(0, 1fr); align-items: start;
+    max-width: 1420px; margin: auto; padding: 0 24px; background: #f0f3f2; color: #203439; }
+  nav { display: block; position: sticky; top: 0; max-height: 100vh; overflow: auto;
+    padding: 38px 20px 24px 0; color: #174e50; }
+  nav ol { list-style: decimal-leading-zero; padding-left: 26px; font-size: 13px; margin: 12px 0; }
+  nav li::marker { color: #557776; font-size: 11px; font-variant-numeric: tabular-nums; }
+  nav a { display: block; padding: 5px 8px; line-height: 1.4; color: #30474e;
+    text-decoration: none; overflow-wrap: anywhere; border-radius: 4px; }
+  nav a:hover, nav a:focus-visible { background: #dce8e5; color: #104c48; }
+  .report { margin: 24px 0; max-width: none; min-width: 0; padding: clamp(20px, 4vw, 56px);
+    border-top: 4px solid #287470; border-radius: 2px; box-shadow: 0 3px 16px #1634310c; overflow-wrap: anywhere; }
+  .report h1 { font: 600 clamp(26px, 2.5vw, 38px)/1.18 Georgia, serif; color: #173a40; margin-bottom: 22px; }
+  .report h1 + p { color: #425860; max-width: 78ch; }
+  .report h1 + p + p { padding: 14px 18px; background: #edf5f2; color: #164c4a; font-variant-numeric: tabular-nums; }
+  .report h2 { color: #175c58; font-size: 22px; border-bottom: 1px solid #b6ceca; scroll-margin-top: 24px; }
+  .report h2:target { border-color: #227771; }
+  .report .ent { background: white; border-radius: 4px; box-shadow: none; border-left-color: #80aaa5; }
+  .report .ent ul { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); }
+  .report .ent li.fld { background: #f5f8f8; border: 0; border-radius: 3px; box-shadow: none; min-width: 0; }
+  .report .ent li.fld .ek, .report .kc-h, .report .kc-tac { color: #476364; font-size: 11px; }
+  .report .kc-tech { max-width: 40%; }
+  .report .table-scroll, .report div[align="center"] { overflow-x: auto; }
+  .report div[align="center"] svg { max-width: none; display: block; margin-inline: auto; }
+  .report table { font-size: 14px; }
+  .report th { background: #edf3f2; color: #234849; }
+  .report td, .report th { overflow-wrap: normal; }
+  .report tbody tr:hover td { background: #edf6f4; }
+}
+@media screen and (max-width: 900px) {
+  body { display: block; padding: 0; }
+  nav { position: static; max-height: none; padding: 0 16px; }
+  nav strong, nav ol { display: none; }
+  nav:is(:target,.expanded) { padding-block: 18px; }
+  nav:is(:target,.expanded) strong, nav:is(:target,.expanded) ol { display: block; }
+  .to-index { display: block; position: fixed; right: 12px; bottom: 12px; padding: 9px 16px;
+    background: #174e50; color: white; text-decoration: none; border-radius: 22px; font-size: 14px; }
+  .report { margin: 0; padding-bottom: 72px; }
+  .report table:has(th:nth-child(4)) { min-width: 640px; }
+}
 @media print {
   table.qt-tbl { break-inside: avoid; }
   body { background: #fff; }
@@ -1451,18 +1587,48 @@ body { margin: 0; background: #eef0f4; color: #1c2430;
 }`;
 
 /** Full self-contained, print-ready HTML report (opens in a new tab). */
-export function reportHtml(tax: Taxonomy, study: Study): string {
-  const body = mdToHtml(reportMarkdown(tax, study));
+export function reportHtml(tax: Taxonomy, study: Study, brief = false): string {
+  const v = veiled(tax, study);
+  const links: string[] = [];
+  const body = mdToHtml(reportSource(v.tax, v.study, "html", brief))
+    .replace(/<h2>(.*?)<\/h2>/g, (_, label: string) => {
+      const id = "section-" + (links.length + 1);
+      links.push(`<li><a href="#${id}">${label.replace(/<[^>]+>/g, "")}</a></li>`);
+      return `<h2 id="${id}">${label}</h2>`;
+    })
+    .replace(/<table( |>)/g, '<div class="table-scroll"><table$1')
+    .replace(/<\/table>/g, "</table></div>");
+  const contents = esc(tr("ui.report.contents", "Contents"));
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(study.name)} - ${esc(PRODUCT.documentTitle ?? "Risk Analysis Report")}</title>
+<html lang="${getLanguage().replace(/[^a-z]/g, "")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+<title>${esc(study.name)} - ${esc(reportTitle(brief))}</title>
 <style>${REPORT_CSS}${PRODUCT.reportCss ?? ""}</style></head>
-<body><main class="report">${body}</main></body></html>`;
+<body><nav id="contents"><strong>${contents}</strong><ol>${unveilHtml(links.join(""))}</ol></nav>
+<main class="report">${unveilHtml(body)}</main><a class="to-index" href="#contents">↑ ${contents}</a></body></html>`;
 }
 
 /** Open an HTML document in a new tab (blob URL); falls back to download. */
 export function openReportHtml(html: string, filename = "report.html"): void {
-  const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  // Chromium blocks fragment navigation on blob:null URLs opened from file://.
+  // Keep the downloadable document script-free and use local scrolling in the preview. The
+  // document forbids scripts; this one is let in by a word nobody else can know.
+  const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const preview = html.replace("default-src 'none';", `default-src 'none'; script-src 'nonce-${nonce}';`)
+    .replace("</body>", `<script nonce="${nonce}">
+    document.addEventListener("click", event => {
+      const link = event.target.closest('nav a[href^="#"], a.to-index');
+      if (!link) return;
+      const target = document.getElementById(link.hash.slice(1));
+      if (!target) return;
+      event.preventDefault();
+      document.querySelector("nav").classList.toggle("expanded", target.id === "contents");
+      target.tabIndex = -1;
+      target.focus({preventScroll:true});
+      target.scrollIntoView();
+    });
+  </script></body>`);
+  const url = URL.createObjectURL(new Blob([preview], { type: "text/html" }));
   const w = window.open(url, "_blank");
   if (!w) { const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); }
   setTimeout(() => URL.revokeObjectURL(url), 60000);

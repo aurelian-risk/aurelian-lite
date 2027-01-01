@@ -5,6 +5,40 @@ All notable changes to Aurelian Lite are documented here. The format is based on
 [Semantic Versioning](https://semver.org/). Each released version is also published as a
 downloadable single-file build under [Releases](https://github.com/aurelian-risk/aurelian-lite/releases).
 
+## [1.8.0] — 2027-01-01
+
+Formatted texts, a report to hand on, and a Flow view that follows one relationship at a
+time. Taxonomy schema 10, unchanged. Anyone who opens studies, catalogues or STIX bundles
+from others should update: see Security.
+
+### Added
+- **Formatted long texts.** Descriptions, justifications and the perimeter show paragraphs,
+  line breaks, bullets, numbered items, bold and italic. Tables and study cards show about
+  four lines and the rest on a press; the detail view and the report show all of it. Stored
+  texts are unchanged; the format is in [docs/text-format.md](docs/text-format.md).
+- **Risk summary** beside the full report: the risks in scope with their ratings, the matrix
+  and the treatment plan.
+- The HTML report has contents to navigate by and can be downloaded as a single file. The
+  Markdown report links its chapters and writes its tables and kill chains as Markdown.
+- The risk matrix shows all risks on their way from the inherent to the residual position.
+- Study cards count business assets, scenarios and measures, with a preview of the records.
+
+### Changed
+- **Flow** starts with the five workshops and follows the direct relationships of a selected
+  record. A record opens in its workshop, and the way back leads to the same place in Flow.
+  Selecting several records at once is gone.
+- The stakeholder table and the threat map show the four EBIOS RM ratings. Ratings nobody
+  filled in, the four or exposure and reliability, no longer take up columns.
+- Strategic scenarios open with the recorded paths; suggestions are one press away.
+- A text has one size in a table, folded and open.
+
+### Security
+- **Text from a study could become markup in the HTML report.** A description or a name that
+  contains HTML, for instance from an imported file, was live in the report, which opens in
+  the application's origin. Headings, tables and links in a text also changed the document
+  around it. The report now shows record text as it was written, in HTML and in Markdown, and
+  the HTML report admits no script from its content.
+
 ## [1.7.0] — 2026-12-31
 
 One attack with several damages, controls from STIX as a catalogue, and a new interface.

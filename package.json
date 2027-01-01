@@ -1,6 +1,6 @@
 {
   "name": "aurelian-lite",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Aurelian Lite - structured, offline cyber risk analysis (EBIOS RM) in a single portable HTML file",
   "type": "module",
   "license": "MPL-2.0",
@@ -43,6 +43,9 @@
     "test:report": "rm -rf node_modules/.cache/report && esbuild src/domain/clipboard.ts src/profile/index.ts src/profile/ebios/sample.ts --bundle --format=esm --outdir=node_modules/.cache/report --out-extension:.js=.mjs --log-level=error && MOD_R=node_modules/.cache/report/domain/clipboard.mjs MOD_P=node_modules/.cache/report/profile/index.mjs MOD_S=node_modules/.cache/report/profile/ebios/sample.mjs node scripts/report-test.mjs",
     "test:llmcontext": "rm -rf node_modules/.cache/llmctx && esbuild src/domain/clipboard.ts src/domain/persistence.ts src/profile/index.ts src/profile/ebios/sample.ts --bundle --splitting --format=esm --outdir=node_modules/.cache/llmctx --out-extension:.js=.mjs --log-level=error && MOD_R=node_modules/.cache/llmctx/domain/clipboard.mjs MOD_PS=node_modules/.cache/llmctx/domain/persistence.mjs MOD_P=node_modules/.cache/llmctx/profile/index.mjs MOD_S=node_modules/.cache/llmctx/profile/ebios/sample.mjs node scripts/llmcontext-test.mjs",
     "test:stix": "rm -rf node_modules/.cache/stix && esbuild src/domain/stix.ts src/domain/stixcatalog.ts src/domain/mitre.ts src/profile/index.ts src/profile/ebios/sample.ts --bundle --splitting --format=esm --outdir=node_modules/.cache/stix --out-extension:.js=.mjs --log-level=error && MOD_X=node_modules/.cache/stix/domain/stix.mjs MOD_XC=node_modules/.cache/stix/domain/stixcatalog.mjs MOD_M=node_modules/.cache/stix/domain/mitre.mjs MOD_P=node_modules/.cache/stix/profile/index.mjs node scripts/stix-test.mjs",
+    "test:richtext": "esbuild src/domain/richtext.ts --bundle --format=esm --outfile=node_modules/.cache/richtext.mjs --log-level=error && MOD=node_modules/.cache/richtext.mjs node scripts/richtext-test.mjs",
+    "test:richtextui": "node scripts/richtext-ui-test.mjs",
+    "test:flow": "node scripts/flow-focus-test.mjs && node scripts/flow-risk-test.mjs && node scripts/flow-workshop-test.mjs && node scripts/flow-zoom-test.mjs",
     "test:readability": "node scripts/readability-test.mjs",
     "test:workshops": "node scripts/workshop-ui-test.mjs",
     "test:interaction": "node scripts/interaction-test.mjs",

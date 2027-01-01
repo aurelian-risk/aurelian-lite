@@ -9,7 +9,7 @@
 // it is never inferred from `exposure` and `reliability`, although the two pairs speak of
 // the same things - exposure of dependency × penetration, reliability of maturity × trust.
 import type { EntityRecord, EntityTypeDef, FieldDef, Study, Taxonomy } from "./types";
-import { isSetBack, ratingOf } from "./taxonomy";
+import { columnFields, isSetBack, ratingOf } from "./taxonomy";
 
 /** The four ratings, by the keys the taxonomy declares them under. */
 export const THREAT_FIELDS = ["dependency", "penetration", "cyber_maturity", "trust"] as const;
@@ -30,6 +30,24 @@ export function thresholdsOf(study: Pick<Study, "threat_danger" | "threat_contro
 export const ecosystemType = (tax: Taxonomy): EntityTypeDef | undefined => tax.entityTypes.find(ratesThreat);
 export const ratesThreat = (t: EntityTypeDef): boolean =>
   THREAT_FIELDS.every((k) => t.fields.some((f) => f.key === k && f.type === "scale"));
+
+/** The columns of a table of such records, or null for a type without the ratings.
+ *
+ *  A stakeholder can be judged by the method's four ratings or by the two coarser scales
+ *  beside them, and most studies use one of the two. The set nobody filled is left out: two
+ *  empty columns read as ratings that are missing, although they stand in the other set.
+ *  With neither filled, the method's own four are shown. Nothing is worked out from one set
+ *  for the other. */
+export function threatColumns(t: EntityTypeDef, items: EntityRecord[]): FieldDef[] | null {
+  if (!ratesThreat(t)) return null;
+  const four = THREAT_FIELDS.map((k) => t.fields.find((f) => f.key === k)!);
+  const cols = columnFields(t).filter((f) => !four.includes(f));
+  const coarse = cols.filter((f) => f.type === "scale");
+  const filled = (fs: FieldDef[]) => items.some((r) => fs.some((f) => ratingOf(r, f) !== null));
+  const hasCoarse = filled(coarse);
+  const shown = filled(four) || !hasCoarse ? four : [];
+  return [...shown, ...cols.filter((f) => hasCoarse || !coarse.includes(f))];
+}
 
 /** The threat level, or null while any of the four ratings is missing or a divisor is not
  *  positive. */

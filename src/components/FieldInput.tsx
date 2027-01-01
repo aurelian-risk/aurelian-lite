@@ -6,6 +6,9 @@ import { fieldHelp, optionLabel, scaleLabel, scaleMax } from "../domain/taxonomy
 import { suggestTechniques, techniqueLabel } from "../domain/mitre";
 import { MultiSelect, ScaleInput } from "./ui";
 
+/** What the long text fields understand, in one line under the field. */
+export const formatHint = (): string => tr("ui.richtext.hint", "Blank line = new paragraph, “- ” = bullet, “1. ” = numbered item, **bold**, *italic*");
+
 export interface RefOption { id: string; label: string; group?: string }
 
 export function FieldInput({
@@ -26,7 +29,8 @@ export function FieldInput({
 }) {
   switch (field.type) {
     case "textarea":
-      return <textarea value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
+      return <><textarea value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />
+        <span className="hint">{formatHint()}</span></>;
 
     case "enum": {
       // A TWO-STATE SWITCH IS NEVER UNSET. Silence means the second state is in force, and
