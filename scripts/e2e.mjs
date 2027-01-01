@@ -85,7 +85,30 @@ try {
   ok("documents nav enabled without a study", await page.locator(".sidebar .nav-item:not(:disabled)", { hasText: "Documents" }).count() > 0);
   await page.locator(".sidebar .nav-item", { hasText: "Documents" }).click();
   await page.waitForTimeout(150);
-  ok("documents import CTA without a study", (await page.locator(".empty", { hasText: "Import a document corpus" }).count()) > 0);
+  // A document names its study. None is started behind the reader's back: not on the first
+  // visit, and not after stepping out of an open study with others standing in the list.
+  {
+    const add = page.locator(".doc-target .btn.primary");
+    const count = async () => { await page.locator(".sidebar .nav-item", { hasText: "Studies" }).click(); await page.waitForTimeout(200); return page.locator(".library-card.clickable").count(); };
+    const toDocs = async () => { await page.locator(".sidebar .nav-item", { hasText: "Documents" }).click(); await page.waitForTimeout(200); };
+    const give = async (name) => { const [fc] = await Promise.all([page.waitForEvent("filechooser"), add.click()]);
+      await fc.setFiles({ name, mimeType: "text/plain", buffer: Buffer.from("A line of text.") }); await page.waitForTimeout(500); };
+    ok("with no study yet a document asks for the name of one", (await page.locator(".doc-target select").count()) === 0 && await add.isDisabled());
+    await page.locator(".doc-target input").fill("First study");
+    await give("notes one.txt");
+    ok("...and the study carries that name, not the file's", /First study/i.test(await page.locator(".content").innerText()) && (await page.locator("td .name", { hasText: "notes one.txt" }).count()) === 1);
+    ok("...one study, as asked for", (await count()) === 1);
+    await page.locator(".library-card h3", { hasText: "First study" }).click(); await page.waitForSelector(".ws-tabs");
+    await page.locator(".topbar button", { hasText: "Studies" }).click(); await page.waitForTimeout(200);
+    await toDocs();
+    ok("outside an open study the document goes into the one there is", (await page.locator(".doc-target select option:checked").innerText()) === "First study");
+    await give("notes two.txt");
+    ok("...beside what it already holds", (await page.locator("td .name", { hasText: /notes (one|two)\.txt/ }).count()) === 2);
+    ok("...and no study is added", (await count()) === 1);
+    page.once("dialog", (d) => d.accept());
+    await page.locator(".library-card .danger").first().click(); await page.waitForTimeout(300);
+    await toDocs();
+  }
   await page.locator(".sidebar .nav-item", { hasText: "Studies" }).click();
   await page.waitForTimeout(150);
   await page.getByText("Load sample study").click();

@@ -14,6 +14,9 @@ import { Icon } from "./ui";
 const fmtSize = (n: number) => (!n ? "—" : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const fmtDate = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
+/** The choice that is not a study: start one for this document. */
+const NEW = "+new";
+
 export function DocumentsView() {
   const study = useActiveStudy();
   const { createStudy, setActiveStudy } = useStore();
@@ -25,8 +28,6 @@ export function DocumentsView() {
   const refresh = () => { if (study) listDocs(study.id).then(setDocs); };
   useEffect(() => { setDocs([]); refresh(); }, [study?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Import works even without a study: the first document bootstraps a study to
-  // hold the corpus (documents are attached to a study).
   /** Hand a stored source file back to the reader.
    *
    *  Documents live in the app's database, not on disk - which is what lets a study move
@@ -67,12 +68,22 @@ export function DocumentsView() {
     URL.revokeObjectURL(url);
   };
 
+  // A document belongs to a study, and which one is the reader's to say. With no study
+  // open this used to start a new one named after the file - beside the study the reader
+  // had just stepped out of, and without a word.
+  const studies = useStore((s) => s.studies);
+  const [target, setTarget] = useState("");
+  const [newName, setNewName] = useState("");
+  const into = target || (studies.length === 1 ? studies[0].id : studies.length ? "" : NEW);
+  const ready = into === NEW ? !!newName.trim() : !!into;
+
   const addReference = async () => {
     const m = await pickFileForRef();
     if (!m) return;
-    let sid = study?.id;
-    if (!sid) { sid = createStudy(m.name.replace(/\.[^.]+$/, "").slice(0, 60) || "Document corpus"); setActiveStudy(sid); }
+    const sid = study?.id ?? (into === NEW ? createStudy(newName.trim()) : into);
+    if (!sid) return;
     await addRef(sid, m.name, m.mime, m.size, m.text, "", m.file);
+    if (!study) setActiveStudy(sid);
     listDocs(sid).then(setDocs);
   };
 
@@ -81,9 +92,20 @@ export function DocumentsView() {
       <div className="content">
         <div className="page-head"><div style={{ flex: 1 }}><div className="eyebrow">{tr('ui.documents.reference-library', 'Reference library')}</div><h1 className="grad-text">{tr('ui.documents.documents', 'Documents')}</h1></div></div>
         <div className="empty">
-          <h3>{tr('ui.documents.import-a-document-corpus', 'Import a document corpus')}</h3>
-          {tr('ui.documents.add-word-pdf-or', 'Add Word, PDF or text files (text is extracted locally, fully offline). The first document starts a new study to hold the corpus.')}
-          <div style={{ marginTop: 14 }}><button className="btn primary" onClick={addReference}><Icon.plus /> {tr('ui.documents.add-document', 'Add document…')}</button></div>
+          <h3>{tr('ui.documents.add-a-document', 'Add a document')}</h3>
+          {tr('ui.documents.belongs-to-a-study', 'Word, PDF or text; the text is extracted locally, fully offline. A document belongs to a study: choose which.')}
+          <div className="doc-target">
+            {studies.length > 0 && (
+              <select value={into} onChange={(e) => setTarget(e.target.value)} aria-label={tr('ui.documents.study', 'Study')}>
+                {!into && <option value="">{tr('ui.documents.choose-a-study', 'Choose a study')}</option>}
+                {studies.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                <option value={NEW}>{tr('ui.documents.new-study', 'New study …')}</option>
+              </select>
+            )}
+            {into === NEW && <input value={newName} onChange={(e) => setNewName(e.target.value)}
+              placeholder={tr('ui.documents.name-of-the-new-study', 'Name of the new study')} aria-label={tr('ui.documents.name-of-the-new-study', 'Name of the new study')} />}
+            <button className="btn primary" disabled={!ready} onClick={addReference}><Icon.plus /> {tr('ui.documents.add-document', 'Add document…')}</button>
+          </div>
         </div>
       </div>
     );
