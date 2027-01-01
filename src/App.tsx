@@ -94,7 +94,7 @@ function Sidebar({ route, go, hasStudy }: { route: Route; go: (r: Route) => void
           </svg></span> {t("ui.nav.studies", "Studies")}
         </button>
         <button className={"nav-item" + (route === "documents" ? " active" : "")} onClick={() => { setExpanded(false); go("documents"); }}
-          title={hasStudy ? t("ui.nav.documents.hasStudy", "Documents for the active study") : t("ui.nav.documents.none", "Import a document corpus (creates a study)")}>
+          title={hasStudy ? t("ui.nav.documents.hasStudy", "Documents for the active study") : t("ui.nav.documents.none", "Add a document to a study")}>
           <span className="num"><Icon.doc /></span> {t("ui.nav.documents", "Documents")}
         </button>
         <button className={"nav-item" + (route === "model" ? " active" : "")} onClick={() => { setExpanded(false); go("model"); }}>

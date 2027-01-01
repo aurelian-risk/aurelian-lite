@@ -2905,3 +2905,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline:2px 
 .study-preview[open] .study-peek::after { content:"−"; }
 .study-preview p { margin:0 0 14px; font-size:13px; line-height:1.55; }
 .study-preview strong { display:block; }
+
+/* Which study a document goes into, asked where no study is open. */
+.doc-target { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 16px; }
+.doc-target select, .doc-target input { max-width: 320px; min-width: 220px; }

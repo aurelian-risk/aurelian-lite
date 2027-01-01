@@ -5,6 +5,15 @@ All notable changes to Aurelian Lite are documented here. The format is based on
 [Semantic Versioning](https://semver.org/). Each released version is also published as a
 downloadable single-file build under [Releases](https://github.com/aurelian-risk/aurelian-lite/releases).
 
+## [1.8.1] — 2027-01-01
+
+Taxonomy schema 10, unchanged.
+
+### Changed
+- **Adding a document outside an open study** asks which study it belongs to. A new study is
+  started only when chosen, under a name given to it; before, one was started and named after
+  the file.
+
 ## [1.8.0] — 2027-01-01
 
 Formatted texts, a report to hand on, and a Flow view that follows one relationship at a
