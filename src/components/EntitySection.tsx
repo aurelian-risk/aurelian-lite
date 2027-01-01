@@ -11,9 +11,11 @@ import { TableTools, useTableFilter } from "./TableTools";
 import { useStore } from "../domain/store";
 import { ChangeHistoryModal, IntegrityBadge } from "./ChangeHistoryModal";
 import { entryOf } from "../domain/audit";
-import { ratesThreat, thresholdsOf, threatLevel, zoneOf, type ZoneThresholds } from "../domain/ecosystem";
+import { ratesThreat, threatColumns, THREAT_FIELDS, thresholdsOf, threatLevel, zoneOf, type ZoneThresholds } from "../domain/ecosystem";
 import { ThreatBadge } from "./ThreatMap";
 import { EntityModal } from "./EntityModal";
+import { RichText } from "./RichText";
+import { scaleColor } from "../domain/viz";
 import { Icon, Overlay, ScaleBadge, ScaleBars, useDismissOnEscape } from "./ui";
 
 /** Records shown per incoming relation before the rest fold behind a "+n more". */
@@ -43,8 +45,8 @@ const COL_WIDTH: Record<FieldType, number> = {
  *  fixed layout it collapses to zero as soon as the table overflows - so reserving width
  *  for it only pushed tables past the edge of the window that would otherwise have fit. */
 const NAME_MIN = 320;
-const tableMinWidth = (cols: FieldDef[]) =>
-  NAME_MIN + cols.reduce((w, c) => w + COL_WIDTH[c.type], 0);
+/** One of the method's four ratings: a figure and its bars; the words are the tooltip. */
+const RATING_WIDTH = 126;
 
 function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onToggle, toggleBlocked, reason }:
   /** `type` is not decoration: a field key is not unique across types, so a reading looked
@@ -144,6 +146,18 @@ function FieldValueView({ field, type, value, tax, study, recordId, onOpen, onTo
   }
 }
 
+function Rating({ field, type, value }: { field: FieldDef; type: EntityTypeDef; value: FieldValue }) {
+  if (typeof value !== "number") return <span className="hint">—</span>;
+  const max = scaleMax(field), label = `${value}/${max} · ${scaleLabel(field, value, type)}`;
+  return (
+    <span className="rate" title={label} aria-label={label}>
+      <span className="rate-n">{value}</span>
+      <span className="scale">{Array.from({ length: max }, (_, i) => (
+        <i key={i} className={i < value ? "on" : ""} style={{ ["--sev" as string]: scaleColor(value, max, field.polarity === "positive") }} />))}</span>
+    </span>
+  );
+}
+
 const THREAT_WIDTH = 170;
 /** The computed level and zone, or a dash while one of the four ratings is missing. */
 function ThreatOf({ type, record, th }: { type: EntityTypeDef; record: EntityRecord; th: ZoneThresholds }) {
@@ -169,7 +183,8 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
   const [modal, setModal] = useState<{ typeKey: string; record: EntityRecord | null } | null>(null);
 
   const items = study.entities.filter((e) => e.type === type.key);
-  const allCols = columnFields(type);
+  const allCols = threatColumns(type, items) ?? columnFields(type);
+  const longFields = type.fields.filter((x) => x.type === "textarea");
   const title = titleField(type);
 
   // One filter, shared with every other long table - see TableTools.
@@ -192,6 +207,8 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
   const [hiddenCols, setHiddenCols] = useState<Set<string>>(() => getHiddenColumns(tableScope));
   useEffect(() => { setHiddenCols(getHiddenColumns(tableScope)); }, [tableScope]);
   const cols = allCols.filter((c) => !hiddenCols.has(c.key));
+  const isRating = (c: FieldDef) => ratesThreat(type) && (THREAT_FIELDS as readonly string[]).includes(c.key);
+  const widthOf = (c: FieldDef) => (isRating(c) ? RATING_WIDTH : COL_WIDTH[c.type]);
   const setColumns = (next: Set<string>) => { setHiddenCols(next); setHiddenColumns(tableScope, next); };
   // Search, facets and grouping belong to the two tables a catalogue fills, and to no
   // other. A row count decided it before, and the reader could not see the rule: the same
@@ -241,11 +258,13 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal]);
   useEffect(() => {
-    if (!reveal || revealed.current === reveal.n) return;
+    if (!reveal || expanded !== reveal.id || revealed.current === reveal.n) return;
     const tr = body.current?.querySelector<HTMLElement>(`tr[data-id="${CSS.escape(reveal.id)}"]`);
     if (!tr) return;
     revealed.current = reveal.n;
-    tr.scrollIntoView({ block: "center", behavior: "smooth" });
+    tr.focus({ preventScroll: true });
+    tr.scrollIntoView({ block: "center", inline: "start",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     setArrived(reveal.id);
     if (arriveTimer.current) clearTimeout(arriveTimer.current);
     arriveTimer.current = setTimeout(() => setArrived(null), 2400);
@@ -309,7 +328,7 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
       {addBlocked && <div style={{ padding: "12px 16px 0" }}><div className="guide">{addBlocked}</div></div>}
 
       {showTools && <TableTools type={type} f={f} find={findable} columns={{
-        fields: allCols, hidden: hiddenCols,
+        fields: allCols, hidden: new Set(allCols.filter((c) => hiddenCols.has(c.key)).map((c) => c.key)),
         toggle: (key) => { const n = new Set(hiddenCols); n.has(key) ? n.delete(key) : n.add(key); setColumns(n); },
         showAll: () => setColumns(new Set()),
       }} />}
@@ -332,13 +351,13 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
             {tr('ui.entitysection.nothing-matches', 'Nothing matches.')} <button className="btn ghost sm" onClick={clearAll}>{tr('ui.entitysection.clear-filters', 'Clear filters')}</button>
           </div>
         ) : (
-          <table className="tbl" style={{ minWidth: tableMinWidth(cols) + (threat ? THREAT_WIDTH : 0) }}>
+          <table className="tbl" style={{ minWidth: NAME_MIN + cols.reduce((w, c) => w + widthOf(c), 0) + (threat ? THREAT_WIDTH : 0) }}>
             <colgroup>
               {/* No width: in a fixed layout the unsized column takes what the sized ones
                   leave, so the name grows with the window and there is no dead gutter. */}
               <col />
               {threat && <col style={{ width: THREAT_WIDTH }} />}
-              {cols.map((c) => <col key={c.key} style={{ width: COL_WIDTH[c.type] }} />)}
+              {cols.map((c) => <col key={c.key} style={{ width: widthOf(c) }} />)}
             </colgroup>
             <thead>
               {/* A column head orders the table. Three steps - up, down, back to the order
@@ -366,7 +385,7 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
                 return (
                   <Fragment key={r.id}>
                     <tr className={"row-clickable" + (isOpen ? " expanded" : "") + (draggableRows ? " row-drag" : "") + (arrived === r.id ? " row-revealed" : "")}
-                      data-id={r.id}
+                      data-id={r.id} tabIndex={-1}
                       onClick={() => setExpanded(isOpen ? null : r.id)}>
                       <td>
                         <div className="name">
@@ -375,12 +394,11 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
                           <span className={"caret" + (isOpen ? " open" : "")}><Icon.chevron /></span>
                           {recordTitle(type, r)}
                         </div>
-                        {typeof r.values.description === "string" && r.values.description && (
-                          <div className="desc">{r.values.description}</div>
-                        )}
+                        {longFields.map((x) => typeof r.values[x.key] === "string" && String(r.values[x.key]).trim()
+                          ? <RichText key={x.key} className="desc" text={String(r.values[x.key])} clamp /> : null)}
                       </td>
                       {threat && <td><ThreatOf type={type} record={r} th={threat} /></td>}
-                      {cols.map((c) => <td key={c.key}><FieldValueView field={c} type={type} value={r.values[c.key] ?? null} tax={tax} study={study} recordId={r.id}
+                      {cols.map((c) => <td key={c.key}>{isRating(c) ? <Rating field={c} type={type} value={r.values[c.key] ?? null} /> : <FieldValueView field={c} type={type} value={r.values[c.key] ?? null} tax={tax} study={study} recordId={r.id}
                         onOpen={openEntity} toggleBlocked={setBackBlocked(tax, study, r)} reason={c.toggle ? reasonOf(r) : undefined}
                         onToggle={(f, next) => {
                           // Out of the perimeter is the direction with consequences: what
@@ -396,7 +414,7 @@ export function EntitySection({ type, study, tax, color, draggableRows, renderDe
                             return;
                           }
                           updateEntity(r.id, { ...r.values, [f.key]: next }, `${fieldLabel(f, type)}: ${optionLabel(f, next, type)}`);
-                        }} /></td>)}
+                        }} />}</td>)}
                     </tr>
                     {isOpen && (
                       <tr className="detail-row">
@@ -667,7 +685,11 @@ function EntityDetail({ type, record, tax, study, color, onEdit, onDelete, onOpe
       {record.source && <div className="ent-source" style={{ marginBottom: 8 }} title={tr('ui.entitysection.extracted-from-this-source', 'Extracted from this source')}><Icon.doc /> {record.source}</div>}
       {descFields.map((f) => {
         const v = record.values[f.key];
-        return typeof v === "string" && v.trim() ? <p className="d-desc" key={f.key}>{v}</p> : null;
+        if (typeof v !== "string" || !v.trim()) return null;
+        const text = <RichText className="d-desc" text={v} />;
+        // A second long text says which one it is; the first is the description.
+        return f === descFields[0] && descFields.length === 1 && f.key === "description" ? <div key={f.key}>{text}</div>
+          : <div className="long-field" key={f.key}><span className="d-k">{fieldLabel(f, type)}</span>{text}</div>;
       })}
       {extra && <div className="detail-extra">{extra}</div>}
       {scaleFields.length > 0 && (

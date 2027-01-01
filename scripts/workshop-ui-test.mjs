@@ -12,15 +12,21 @@ try {
   page.setDefaultTimeout(6000);
   await page.goto(url);
   const find = (selector) => page.locator(selector);
-  await find(".path-modes button").last().click();
+  await find(".sample-path .path-modes button").last().click();
   assert.match(await find(".sample-path").innerText(), /MFA/);
   await page.getByText("Beispielstudie laden").click();
   const bottom = (selector) => find(selector).evaluate((el) => el.getBoundingClientRect().bottom);
   assert(Math.abs(await bottom(".brand") - await bottom(".topbar")) < 2, "Header alignment");
 
   await find(".ws-tab").nth(2).click();
+  const sameBand = async (item, point) => {
+    const band = selector => find(selector).evaluate(node => getComputedStyle(node).getPropertyValue("--band").trim());
+    assert(await band(item));
+    assert.equal(await band(item), await band(point));
+  };
   await find(".rm-entry").first().hover();
   assert.equal(await find(".rm-chip[data-active=true]").count(), 1);
+  await sameBand(".rm-entry[data-active=true]", ".rm-chip[data-active=true]");
   await find(".scen-filters button").nth(2).click();
   assert(await find(".scen-gap").count() > 0);
   assert.equal(await find(".scen-path.cand").count(), 0);
@@ -29,28 +35,19 @@ try {
   await find(".tm-row").first().hover();
   assert.equal(await find(".tm-point[data-active=true]").count(), 1);
 
+  await sameBand(".tm-row[data-active=true]", ".tm-point[data-active=true]");
+  assert.equal(await find(".tm-row[data-active=true] .tm-factor").count(), 4);
+  assert.equal(await find(".tm-orbit").count(), 1);
+  await page.mouse.move(0, 0);
+  assert.equal(await find(".tm-orbit").count(), 0);
+
   await page.setViewportSize({ width: 1024, height: 720 });
   await find(".ws-tab").nth(7).click();
-  const count = await find(".flow-node").count();
-  assert(count > 1);
-  await find(".flow-node").first().click();
-  await find("path[data-ribbon][d]").first().waitFor({ state: "attached" });
-  assert(await bottom(".detail-dock") <= 720, "Detail panel fits inside the window");
-  assert(await bottom(".flow-scroll") <= (await find(".detail-dock").boundingBox()).y + 1);
-  const box = await find(".flow-scroll").boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.wheel(250, 0);
-  await page.waitForFunction(() => document.querySelector(".flow-scroll").scrollLeft > 0);
-  const zoom = find(".flow-actions button").nth(1);
-  assert.equal(await zoom.innerText(), "100%");
-  await find(".flow-actions button").nth(2).click();
-  assert.equal(await zoom.innerText(), "110%");
-  await zoom.click();
-  assert.equal(await zoom.innerText(), "100%");
-  await page.keyboard.press("Escape");
-  await find(".detail-dock").waitFor({ state: "detached" });
-  assert.equal(await find(".flow-node.selected").count(), 0);
-  assert.equal(await find(".flow-node").count(), count);
+  assert.equal(await find(".ff-columns > section").count(), 5);
+  await find(".ff-entry").first().click();
+  assert.match(await find(".ff-card h2").innerText(), /Patientenakten/);
+  await find(".ff-back").click();
+  assert.ok(await find(".ff-board").isVisible());
   console.log("German sample, header, strategic views and Flow controls passed.");
 } finally {
   await browser.close();

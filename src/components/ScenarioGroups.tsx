@@ -35,7 +35,8 @@ export function ScenarioGroups({ tax, study, color, feared, onFeared, jump, onJu
   useEffect(() => { if (jump) { setView("all"); box.current?.scrollIntoView({ block: "start" }); onJumped(); } }, [jump, onJumped]);
   const addEntity = useStore((s) => s.addEntity);
   const [rec, setRec] = useState<EntityRecord | null>(null);
-  const [view, setView] = useState("all");
+  // What is recorded comes first. Before anything is, the suggestions are all there is to show.
+  const [view, setView] = useState(() => (scenarioGroups(tax, study).some((g) => g.paths.length) ? "written" : "all"));
   const [all, setAll] = useState(false);
   const [excluding, setExcluding] = useState<Candidate | null>(null);
   const m = useMemo(() => strategicModel(tax), [tax]);

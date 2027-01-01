@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0 · Copyright (c) Aurelian-Risk
+import { Icon } from "./ui";
 import { useState } from "react";
 import { t as tr } from "../domain/i18n";
 
@@ -27,7 +28,7 @@ export function SamplePath({ onLoad }: { onLoad: () => void }) {
   ];
   return (
     <figure className="sample-path">
-      <figcaption><small>{tr("ui.path.preview", "Sample preview · not loaded")}</small>{tr("ui.path.caption", "Riverside General Hospital")}</figcaption>
+      <figcaption><small>{tr("ui.path.preview", "Sample study · not loaded")}</small>{tr("ui.path.caption", "Riverside General Hospital")}</figcaption>
       <div className="path-modes" role="group" aria-label={tr("ui.path.mode", "Scenario view")}>
         <button type="button" aria-pressed={!controls} onClick={() => showControls(false)}>{tr("ui.path.attack", "Attack path")}</button>
         <button type="button" aria-pressed={controls} onClick={() => showControls(true)}>{tr("ui.path.controls", "Safeguards")}</button>
@@ -43,7 +44,7 @@ export function SamplePath({ onLoad }: { onLoad: () => void }) {
           </li>
         ))}
       </ol>
-      <button className="btn primary" onClick={onLoad}>{tr("ui.dashboard.load-sample-study", "Load sample study")}</button>
+      <button className="btn primary" onClick={onLoad}><Icon.spark /> {tr("ui.dashboard.load-sample-study", "Load sample study")}</button>
     </figure>
   );
 }

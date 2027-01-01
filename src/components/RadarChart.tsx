@@ -15,6 +15,7 @@ export function RadarChart({ axes, axisLabels, series, accent = "var(--teal-brig
   axes?: RadarAxis[]; axisLabels?: string[]; series?: RadarSeries[]; accent?: string;
 }) {
   const [picked, setPicked] = useState<number | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
   const multi = !!(series && axisLabels);
   const labels = multi ? axisLabels! : (axes ?? []).map((a) => a.label);
   const n = labels.length;
@@ -58,6 +59,13 @@ export function RadarChart({ axes, axisLabels, series, accent = "var(--teal-brig
 
   const seriesList: RadarSeries[] = multi ? series! : [{ label: "", color: accent, values: (axes ?? []).map((a) => a.value) }];
 
+  const active = multi ? hover ?? picked : null;
+  const seriesProps = (i: number) => ({
+    style: { ["--series" as string]: seriesList[i].color },
+    "data-highlight": active === i,
+    onMouseEnter: () => setHover(i),
+    onMouseLeave: () => setHover(null),
+  });
   return (
     <div className="radar-wrap">
       <svg viewBox="0 0 280 280" className="radar-svg" role="img">
@@ -66,10 +74,11 @@ export function RadarChart({ axes, axisLabels, series, accent = "var(--teal-brig
         {seriesList.map((s, si) => {
           const pts = ptsFor(s.values);
           return (
-            <g key={si} opacity={picked === null || picked === si || !seriesList[picked] ? 1 : 0.1}>
+            <g key={si} {...seriesProps(si)}
+              opacity={active === null || active === si || !seriesList[active] ? 1 : hover === null ? 0.1 : 0.35}>
               <polygon points={pts.map((p) => p.join(",")).join(" ")}
-                fill={s.color} fillOpacity={multi ? 0.12 : 0.18} stroke={s.color} strokeWidth={2} />
-              {pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={3} fill={s.color} />)}
+                fill={s.color} fillOpacity={active === si ? 0.24 : multi ? 0.12 : 0.18} stroke={s.color} strokeWidth={2} />
+              {pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={active === si ? 4 : 3} fill={s.color} />)}
             </g>
           );
         })}
@@ -80,15 +89,15 @@ export function RadarChart({ axes, axisLabels, series, accent = "var(--teal-brig
       </svg>
       <div className="radar-data">
         {multi && <div className="radar-legend">
-          {seriesList.map((s, i) => <button key={i} className="rl-item" aria-pressed={picked === i}
-            onClick={() => setPicked(picked === i ? null : i)}>
+          {seriesList.map((s, i) => <button key={i} className="rl-item" {...seriesProps(i)} aria-pressed={picked === i}
+            onClick={() => { setHover(null); setPicked(picked === i ? null : i); }}>
             <i style={{ background: s.color }} />{s.label}
           </button>)}
           {picked !== null && <button className="btn ghost sm" onClick={() => setPicked(null)}>{tr("ui.chart.clear", "Show all")}</button>}
         </div>}
         {labels.map((lb, i) => <div className="radar-axis" key={i}>
           <b>{i + 1}</b><span>{lb}{!multi && axes?.[i].sub && <small>{axes[i].sub}</small>}</span>
-          <div>{seriesList.map((s, j) => <span key={j} className="radar-score" data-picked={picked === j} title={s.label}>
+          <div>{seriesList.map((s, j) => <span key={j} className="radar-score" {...seriesProps(j)} title={s.label}>
             <i style={{ background: s.color }} /><span className="sr-only">{s.label} </span>{Math.round(s.values[i] * 100)}%
           </span>)}</div>
         </div>)}

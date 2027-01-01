@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0 · Copyright (c) Aurelian-Risk
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { sectorLabel } from "../domain/sectorLabels";
 import { t as tr } from "../domain/i18n";
 import { groupDescription, groupLabel, groupShort } from "../domain/taxonomy";
@@ -35,12 +35,12 @@ import { AnchoredMenu, Icon, useDismissOnEscape } from "./ui";
 
 const reportSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "study";
 
-// One "Report" button with two output choices: a rendered, print-ready HTML page
-// (new tab) or a Markdown file.
+
 function ReportMenu({ tax, study }: { tax: Taxonomy; study: Study }) {
   const [open, setOpen] = useState(false);
   useDismissOnEscape(open, () => setOpen(false));
-  const slug = reportSlug(study.name);
+  const [brief, setBrief] = useState(false);
+  const slug = reportSlug(study.name) + (brief ? "-summary" : "-report");
   return (
     <div style={{ position: "relative" }}>
       <button className="btn sm" title={tr('ui.study.generate-a-report-of', 'Generate a report of this study')} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -50,14 +50,21 @@ function ReportMenu({ tax, study }: { tax: Taxonomy; study: Study }) {
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 40 }} onClick={() => setOpen(false)} />
           <AnchoredMenu>
-            <div className="menu-label">{tr('ui.study.report', 'Report')}</div>
-            <button className="menu-item stacked" onClick={() => { setOpen(false); openReportHtml(reportHtml(tax, study), `${slug}-report.html`); }}>
+            <div className="path-modes report-modes" role="group" aria-label={tr("ui.study.report", "Report")}>
+              <button aria-pressed={!brief} onClick={() => setBrief(false)}>{tr("ui.report.full", "Full report")}</button>
+              <button aria-pressed={brief} onClick={() => setBrief(true)}>{tr("ui.report.brief", "Risk summary")}</button>
+            </div>
+            <button className="menu-item stacked" onClick={() => { setOpen(false); openReportHtml(reportHtml(tax, study, brief), `${slug}.html`); }}>
               <Icon.doc />
               <span className="mi-text"><span>{tr('ui.study.open-in-browser-html', 'Open in browser (HTML)')}</span><span className="menu-hint">{tr("ui.study.print", "rendered · print-ready · new tab")}</span></span>
             </button>
-            <button className="menu-item stacked" onClick={() => { setOpen(false); downloadText(`${slug}-report.md`, reportMarkdown(tax, study)); }}>
+            <button className="menu-item stacked" onClick={() => { setOpen(false); downloadText(`${slug}.html`, reportHtml(tax, study, brief), "text/html"); }}>
               <Icon.download />
-              <span className="mi-text"><span>{tr('ui.study.download-markdown', 'Download Markdown')}</span><span className="menu-hint">{tr("ui.study.md", ".md file")}</span></span>
+              <span className="mi-text"><span>{tr("ui.report.save-html", "Download HTML")}</span><span className="menu-hint">{tr("ui.report.offline", "Single file with diagrams")}</span></span>
+            </button>
+            <button className="menu-item stacked" onClick={() => { setOpen(false); downloadText(`${slug}.md`, reportMarkdown(tax, study, brief)); }}>
+              <Icon.download />
+              <span className="mi-text"><span>{tr('ui.study.download-markdown', 'Download Markdown')}</span><span className="menu-hint">{brief ? tr("ui.report.text", "Text and tables") : tr("ui.report.svg", "With embedded SVG diagrams")}</span></span>
             </button>
           </AnchoredMenu>
         </>
@@ -91,9 +98,47 @@ export function StudyView({ onBack }: { onBack: () => void }) {
   // The last search, kept across closings - see SearchState. Per study, because a word
   // searched in one analysis is not a question about the next.
   const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
-  // The record a search hit asked for. The tab switch mounts the sections fresh, so the
+  // The record requested by search or Flow. The tab switch mounts the sections fresh, so the
   // target is state here rather than an event: a section that mounts later still reads it.
   const [reveal, setReveal] = useState<Reveal | null>(null);
+  // Keep the live Flow mounted during a workshop visit. Only the view and its
+  // scroll offsets are retained, so edits in the workshop use the current study.
+  const main = useRef<HTMLDivElement>(null);
+  const flow = useRef<HTMLDivElement>(null);
+  const [returnToFlow, setReturnToFlow] = useState(false);
+  const saved = useRef<{ source: HTMLElement | null; offsets: [HTMLElement, number, number][] } | null>(null);
+  const fromFlow = (group: string, id: string) => {
+    const source = document.activeElement;
+    const elements = [main.current!, ...flow.current!.querySelectorAll<HTMLElement>(".ff-board, .ff-group, .info-panel")];
+    saved.current = {
+      source: source instanceof HTMLElement && flow.current?.contains(source) ? source : null,
+      offsets: elements.map(el => [el, el.scrollLeft, el.scrollTop]),
+    };
+    setReturnToFlow(true);
+    showRecord(group, id);
+  };
+  useLayoutEffect(() => {
+    if (tab !== "canvas" || !saved.current) return;
+    const { source, offsets } = saved.current;
+    saved.current = null;
+    for (const [el, left, top] of offsets) {
+      if (el.isConnected) el.scrollTo({ left, top, behavior: "instant" });
+    }
+    if (source?.isConnected) source.focus({ preventScroll:true });
+  }, [tab]);
+  const showRecord = (group: string, id: string) => {
+    setTab(group);
+    setReveal(previous => ({ id, n: (previous?.n ?? 0) + 1 }));
+  };
+  // A later manual workshop visit must not replay the previous jump.
+  const switchTab = (next: string) => {
+    if (tab !== next) {
+      setReveal(null);
+      setReturnToFlow(false);
+      if (next !== "canvas") saved.current = null;
+    }
+    setTab(next);
+  };
   // The feared event the scenario panel is narrowed to; a finding on the checks tab sets it.
   const [feared, setFeared] = useState("");
   const [toScenarios, setToScenarios] = useState(false);
@@ -122,8 +167,11 @@ export function StudyView({ onBack }: { onBack: () => void }) {
   const isFirstGroup = !!activeGroup && tax.groups[0]?.key === activeGroup.key;
 
   return (
-    <div className="main">
+    <div className="main" ref={main}>
       <div className="topbar">
+        {returnToFlow && <button className="btn sm flow-return" onClick={() => switchTab("canvas")}>
+          ← {tr("ui.ff.return", "Back to Flow")}
+        </button>}
         <button className="btn ghost sm" onClick={back}>← {tr("ui.nav.studies", "Studies")}</button>
         <div>
           <div className="title">{study.name}</div>
@@ -138,13 +186,13 @@ export function StudyView({ onBack }: { onBack: () => void }) {
       </div>
 
       {searching && <SearchSheet tax={tax} study={study} state={search} onState={setSearch} onClose={() => setSearching(false)}
-        onGoto={(g, id) => { setTab(g); setReveal((r) => ({ id, n: (r?.n ?? 0) + 1 })); }} />}
+        onGoto={showRecord} />}
 
       <nav className="ws-tabs" aria-label={tr("ui.study.workshops", "Workshops")}>
         <div className="ws-steps" role="tablist">
           {tax.groups.map((g, i) => (
             <button key={g.key} role="tab" aria-label={groupLabel(g)} aria-selected={tab === g.key} className={"ws-tab" + (tab === g.key ? " active" : "")}
-              style={{ ["--ws" as string]: g.color }} onClick={() => setTab(g.key)} title={groupDescription(g) || groupLabel(g)}>
+              style={{ ["--ws" as string]: g.color }} onClick={() => switchTab(g.key)} title={groupDescription(g) || groupLabel(g)}>
               <span className="num">{i + 1}</span>
               <span className="t-title">{groupLabel(g)}</span>
               <span className="t-short">{groupShort(g)}</span>
@@ -152,15 +200,15 @@ export function StudyView({ onBack }: { onBack: () => void }) {
           ))}
         </div>
         <div className="ws-views" role="tablist">
-          <button role="tab" aria-selected={tab === "canvas"} className={"ws-tab plain" + (tab === "canvas" ? " active" : "")} onClick={() => setTab("canvas")} title={tr('ui.study.event-chains', 'Event chains')}>
+          <button role="tab" aria-selected={tab === "canvas"} className={"ws-tab plain" + (tab === "canvas" ? " active" : "")} onClick={() => switchTab("canvas")} title={tr('ui.study.event-chains', 'Event chains')}>
             <span className="num"><Icon.canvas /></span>
             <span className="t-title">{tr('ui.study.flow', 'Flow')}</span>
           </button>
-          <button role="tab" aria-selected={tab === "graph"} className={"ws-tab plain" + (tab === "graph" ? " active" : "")} onClick={() => setTab("graph")} title={tr('ui.study.relationships', 'Relationships')}>
+          <button role="tab" aria-selected={tab === "graph"} className={"ws-tab plain" + (tab === "graph" ? " active" : "")} onClick={() => switchTab("graph")} title={tr('ui.study.relationships', 'Relationships')}>
             <span className="num"><Icon.graph /></span>
             <span className="t-title">{tr('ui.study.graph', 'Graph')}</span>
           </button>
-          <button role="tab" aria-selected={tab === "checks"} className={"ws-tab plain" + (tab === "checks" ? " active" : "")} onClick={() => setTab("checks")} title={tr('ui.study.analysis-completeness-checks', 'Analysis completeness checks')}>
+          <button role="tab" aria-selected={tab === "checks"} className={"ws-tab plain" + (tab === "checks" ? " active" : "")} onClick={() => switchTab("checks")} title={tr('ui.study.analysis-completeness-checks', 'Analysis completeness checks')}>
             <span className="num"><Icon.check /></span>
             <span className="t-title">{tr('ui.study.checks', 'Checks')}</span>
           </button>
@@ -168,6 +216,9 @@ export function StudyView({ onBack }: { onBack: () => void }) {
       </nav>
 
       <div className="content">
+        {(tab === "canvas" || returnToFlow) && <div ref={flow} hidden={tab !== "canvas"}>
+          <CanvasView tax={tax} study={study} onGoto={fromFlow} />
+        </div>}
         {tab === "graph" ? (
           <GraphView tax={tax} study={study} />
         ) : tab === "checks" ? (
@@ -175,8 +226,6 @@ export function StudyView({ onBack }: { onBack: () => void }) {
             const group = strategicModel(tax)?.scenario.group;
             if (group) { setFeared(id); setToScenarios(true); setTab(group); }
           }} />
-        ) : tab === "canvas" ? (
-          <CanvasView tax={tax} study={study} />
         ) : activeGroup ? (
           <>
             <div className="group-toolbar">

@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/richtext.css";
 import { applyProductTheme } from "./domain/theme";
 import { applyProductLanguage } from "./domain/i18n";
 import { ENGINE_WORDS } from "./domain/words";

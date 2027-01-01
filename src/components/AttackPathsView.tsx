@@ -22,11 +22,11 @@ const NW = 190, NH = 104, HGAP = 72, VGAP = 38, PAD = 28;
 interface Node { id: string; kind: "step" | "asset" | "biz" | "damage"; ahead?: EntityRecord[]; chains: Set<string>; label: string; tactic?: string; tech?: string; mit?: boolean; rec?: EntityRecord; x: number; y: number; }
 interface Edge { from: string; to: string; kind: "intra" | "cross" | "asset" | "damage"; }
 
-export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: Study; color: string }) {
-  const [shown, setShown] = useState<Set<string>>(new Set()); // scenarios start OFF; toggled on one by one
+export function AttackPathsView({ tax, study, color, initialOp, onFocus }: { tax: Taxonomy; study: Study; color: string; initialOp?: string; onFocus?: (id: string) => void }) {
+  const [shown, setShown] = useState<Set<string>>(() => new Set(initialOp ? [initialOp] : []));
   const [openRec, setOpenRec] = useState<EntityRecord | null>(null);
   // Folded away or not, remembered between visits like every other table part.
-  const foldKey = foldScope(study.id, "attack-paths");
+  const foldKey = foldScope(study.id, initialOp ? "flow-paths" : "attack-paths");
   const [collapsed, setCollapsed] = useState(() => getFolds(foldKey).has("panel"));
   const toggleCollapsed = () => setCollapsed((c) => { setFolds(foldKey, c ? new Set() : new Set(["panel"])); return !c; });
 
@@ -300,7 +300,7 @@ export function AttackPathsView({ tax, study, color }: { tax: Taxonomy; study: S
               return (
                 <div key={n.id} className={cls} title={n.kind === "step" ? "Open step" : n.kind === "damage" ? tr("ui.attackpaths.open-damage", "Open feared event") : "Open asset"}
                   style={{ left: n.x, top: n.y, width: NW, ["--nc" as string]: col }}
-                  onClick={() => n.rec && setOpenRec(n.rec)}>
+                  onClick={() => n.rec && (onFocus ? onFocus(n.id) : setOpenRec(n.rec))}>
                   {n.kind === "step" && <span className={"ap-dot " + (n.mit ? "ok" : "gap")} />}
                   {choke(n) && <span className="ap-choke-badge">choke</span>}
                   <div className="ap-tac">{(n.kind === "asset" || n.kind === "biz") && <svg className="ap-asset-ic" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><ellipse cx="12" cy="6" rx="7" ry="3" /><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6" /><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3" /></svg>}{n.tactic || (n.kind === "step" ? "Step" : "Asset")}</div>

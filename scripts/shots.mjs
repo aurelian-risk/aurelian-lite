@@ -83,30 +83,13 @@ try {
   await tab("Strategic Scenarios");
   await shot("risk-matrix");
 
-  // Flow: 12 lanes are ~2400px wide, so at a normal viewport less than half is on
-  // screen. Widen until the whole board fits, then frame the board itself rather than
-  // the window - the point of the picture is the complete set of swimlanes.
+  // Flow with one record in focus: the scenario that runs through the whole study, and what
+  // it is directly connected to. Without a selection the picture is a set of columns.
   await tab("Flow", 900);
-  // Without a selection the board is a set of columns with nothing joining them. Focus
-  // the operational scenario that runs through the whole study, so the ribbons connecting
-  // its assets, actor, chain steps and measures are drawn - that network is the point.
-  // The board is wider than any sensible screenshot. Fitting all twelve lanes in would
-  // shrink the cards past reading, so the picture stays at normal width and simply cuts
-  // off on the right - the network is legible, which is what it is for.
-  await app.setViewportSize({ width: 1980, height: 980 });
-  await app.waitForTimeout(500);
-  await app.locator(".flow-node", { hasText: "Ransomware encryption" }).first().click();
-  await app.waitForTimeout(1000);
-  // Left-aligned: the board starts at the business assets and runs off the right edge.
-  // Scrolling into the middle cuts BOTH sides, which reads as an arbitrary detail
-  // rather than as the beginning of a chain.
-  await app.locator(".flow-scroll").evaluate((e) => { e.scrollLeft = 0; });
-  await app.waitForTimeout(600);
-  // The board only - selecting opens a detail panel that would take half the picture.
-  await shotEl(".flow-scroll", "flow");
-  await app.setViewportSize({ width: W, height: H });
-  await app.setViewportSize({ width: W, height: H });
-  await app.waitForTimeout(300);
+  await app.locator(".ff-search").fill("Ransomware encryption");
+  await app.locator(".ff-entry", { hasText: "Ransomware encryption" }).first().click();
+  await app.waitForTimeout(1500);
+  await shot("flow");
 
   // Coverage overview — the status ring plus the per-tactic coverage tiles,
   // cropped before the defense-in-depth bars.

@@ -4,6 +4,7 @@
 import type { EntityRecord, FieldDef, FieldValue, Study, Taxonomy } from "../domain/types";
 import { t as tr } from "../domain/i18n";
 import { fieldLabel, fieldRelation, getType, optionLabels, recordTitle, refFields, scaleLabel, typeLabel } from "../domain/taxonomy";
+import { RichText } from "./RichText";
 import { Icon } from "./ui";
 
 function valueText(tax: Taxonomy, study: Study, f: FieldDef, v: FieldValue): string {
@@ -70,7 +71,7 @@ export function EntityInfoPanel({ tax, study, id, onSelect, onEdit, onClose }: {
       <div className="ip-fields">
         {type.fields.filter((f) => f.type !== "ref" && f.type !== "multiref").map((f) => {
           const txt = valueText(tax, study, f, rec.values[f.key] ?? null);
-          if (f.type === "textarea") return txt === "—" ? null : <p key={f.key} className="ip-desc">{txt}</p>;
+          if (f.type === "textarea") return txt === "—" ? null : <RichText key={f.key} className="ip-desc" text={txt} />;
           return <div key={f.key} className="ip-row"><span className="ip-k">{fieldLabel(f)}</span><span className="ip-v">{txt}</span></div>;
         })}
       </div>

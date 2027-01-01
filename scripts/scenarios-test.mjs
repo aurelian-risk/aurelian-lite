@@ -25,6 +25,14 @@ const near = (a, b) => a !== null && Math.abs(a - b) < 1e-9;
   ok("one rating missing is no level", X.threatLevel(t, sh("a", 4, 3, undefined, 1)) === null);
   ok("a zero divisor is no level, not infinity", X.threatLevel(t, sh("a", 4, 3, 0, 1)) === null);
   ok("exposure and reliability do not stand in for the four", X.threatLevel(t, { id: "b", type: t.key, values: { exposure: 4, reliability: 1 } }) === null);
+  // Which set of ratings the table shows: the one that is filled, the method's four by default.
+  const heads = (...values) => X.threatColumns(t, values.map((v, i) => ({ id: `c${i}`, type: t.key, values: v }))).filter((f) => f.type === "scale").map((f) => f.key).join();
+  const four = "dependency,penetration,cyber_maturity,trust";
+  ok("only the four rated: the two coarse columns stay away", heads({ dependency: 3, trust: 2 }) === four);
+  ok("only the coarse ones rated: they stand alone", heads({ exposure: 3 }) === "exposure,reliability");
+  ok("both rated: all six", heads({ exposure: 3 }, { trust: 1 }) === `${four},exposure,reliability`);
+  ok("nothing rated: the method's four", heads({}) === four && heads() === four);
+  ok("a type without the ratings is left alone", X.threatColumns(tax.entityTypes.find((x) => x.key === "business_asset"), []) === null);
   const d = X.DEFAULT_THRESHOLDS;
   ok("a level on a threshold belongs to the zone it opens", X.zoneOf(2.5, d) === "danger" && X.zoneOf(2.49, d) === "control" && X.zoneOf(1, d) === "control" && X.zoneOf(0.99, d) === "watch");
   ok("a study's own thresholds are used", X.zoneOf(3, X.thresholdsOf({ threat_danger: 4, threat_control: 2 })) === "control");
